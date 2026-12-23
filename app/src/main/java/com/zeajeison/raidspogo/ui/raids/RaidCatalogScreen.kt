@@ -105,9 +105,26 @@ fun RaidCatalogScreen(
                 color = RaidMuted,
                 style = MaterialTheme.typography.bodySmall
             )
-        } else if (catalogUpdatedAt != null) {
+        }
+
+        state.refreshMessage?.let {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = RaidSurface),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(
+                    it,
+                    modifier = Modifier.padding(12.dp),
+                    color = RaidGreen,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
+        if (catalogUpdatedAt != null) {
             Text(
-                "Fuente: Leak Duck · Actualización del catálogo: ${formatUpdatedAt(catalogUpdatedAt)}",
+                "Fuente: Leak Duck · Datos publicados: ${formatUpdatedAt(catalogUpdatedAt)}",
                 color = RaidMuted,
                 style = MaterialTheme.typography.labelSmall
             )
