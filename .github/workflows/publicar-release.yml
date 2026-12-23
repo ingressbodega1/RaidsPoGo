@@ -1,0 +1,75 @@
+name: Compilar y publicar Raids PoGo
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  compilar-y-publicar:
+    name: Compilar APK Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Configurar Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Comprobar secretos de firma
+        env:
+          RAIDS_KEYSTORE_BASE64: ${{ secrets.RAIDS_KEYSTORE_BASE64 }}
+          RAIDS_KEYSTORE_PASSWORD: ${{ secrets.RAIDS_KEYSTORE_PASSWORD }}
+          RAIDS_KEY_ALIAS: ${{ secrets.RAIDS_KEY_ALIAS }}
+          RAIDS_KEY_PASSWORD: ${{ secrets.RAIDS_KEY_PASSWORD }}
+        run: |
+          test -n "$RAIDS_KEYSTORE_BASE64" || (echo "Falta RAIDS_KEYSTORE_BASE64" && exit 1)
+          test -n "$RAIDS_KEYSTORE_PASSWORD" || (echo "Falta RAIDS_KEYSTORE_PASSWORD" && exit 1)
+          test -n "$RAIDS_KEY_ALIAS" || (echo "Falta RAIDS_KEY_ALIAS" && exit 1)
+          test -n "$RAIDS_KEY_PASSWORD" || (echo "Falta RAIDS_KEY_PASSWORD" && exit 1)
+
+      - name: Preparar clave de firma
+        env:
+          RAIDS_KEYSTORE_BASE64: ${{ secrets.RAIDS_KEYSTORE_BASE64 }}
+        run: |
+          echo "$RAIDS_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/raids-pogo-release.jks"
+          echo "RAIDS_KEYSTORE_PATH=$RUNNER_TEMP/raids-pogo-release.jks" >> "$GITHUB_ENV"
+
+      - name: Ejecutar pruebas unitarias
+        run: gradle --no-daemon testDebugUnitTest
+
+      - name: Compilar APK firmado
+        env:
+          RAIDS_KEYSTORE_PASSWORD: ${{ secrets.RAIDS_KEYSTORE_PASSWORD }}
+          RAIDS_KEY_ALIAS: ${{ secrets.RAIDS_KEY_ALIAS }}
+          RAIDS_KEY_PASSWORD: ${{ secrets.RAIDS_KEY_PASSWORD }}
+        run: gradle --no-daemon assembleRelease
+
+      - name: Preparar nombre del APK
+        run: |
+          mkdir -p release
+          cp app/build/outputs/apk/release/app-release.apk "release/Raids PoGo.apk"
+
+      - name: Publicar APK en GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Raids PoGo ${{ github.ref_name }}
+          generate_release_notes: true
+          files: release/Raids PoGo.apk
