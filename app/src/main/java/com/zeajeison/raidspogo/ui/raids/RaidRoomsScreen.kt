@@ -62,6 +62,19 @@ fun RaidRoomsScreen(
     val catalog by catalogViewModel.uiState.collectAsState()
     val state by roomsViewModel.uiState.collectAsState()
     var showCreateForm by remember { mutableStateOf(false) }
+    var showCatalog by remember { mutableStateOf(false) }
+
+    if (showCatalog) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            OutlinedButton(onClick = { showCatalog = false }) {
+                Text("Volver a salas")
+            }
+            RaidCatalogScreen(catalogViewModel)
+        }
+        return
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
@@ -79,6 +92,12 @@ fun RaidRoomsScreen(
             color = RoomsMuted,
             style = MaterialTheme.typography.bodySmall
         )
+        OutlinedButton(
+            onClick = { showCatalog = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Consultar catálogo de jefes activos")
+        }
 
         Button(
             onClick = {
