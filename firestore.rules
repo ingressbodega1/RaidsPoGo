@@ -2,9 +2,13 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
     match /trainerProfiles/{userId} {
       function isOwner() {
-        return request.auth != null && request.auth.uid == userId;
+        return signedIn() && request.auth.uid == userId;
       }
 
       function hasValidProfile() {
@@ -28,10 +32,108 @@ service cloud.firestore {
 
       // El perfil es visible para usuarios autenticados porque se utiliza
       // para identificar e invitar entrenadores a las incursiones.
-      allow get: if request.auth != null;
+      allow get: if signedIn();
       allow list: if false;
       allow create, update: if isOwner() && hasValidProfile();
       allow delete: if false;
+    }
+
+    match /raidRooms/{roomId} {
+      function hasCompleteTrainerProfile() {
+        return signedIn()
+          && exists(/databases/$(database)/documents/trainerProfiles/$(request.auth.uid))
+          && get(/databases/$(database)/documents/trainerProfiles/$(request.auth.uid)).data.nickname
+              == request.resource.data.hostNickname
+          && get(/databases/$(database)/documents/trainerProfiles/$(request.auth.uid)).data.trainerCode
+              is string;
+      }
+
+      function validRoomCreation() {
+        return request.resource.data.keys().hasAll([
+            'hostUid',
+            'hostNickname',
+            'bossId',
+            'bossName',
+            'bossCategory',
+            'gymName',
+            'location',
+            'startsAt',
+            'expiresAt',
+            'weather',
+            'gymTeam',
+            'mode',
+            'status',
+            'maxRemoteRequests',
+            'participantCount',
+            'createdAt',
+            'updatedAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'hostUid',
+            'hostNickname',
+            'bossId',
+            'bossName',
+            'bossCategory',
+            'gymName',
+            'location',
+            'startsAt',
+            'expiresAt',
+            'weather',
+            'gymTeam',
+            'mode',
+            'status',
+            'maxRemoteRequests',
+            'participantCount',
+            'createdAt',
+            'updatedAt'
+          ])
+          && request.resource.data.hostUid == request.auth.uid
+          && request.resource.data.hostNickname is string
+          && request.resource.data.hostNickname.size() >= 1
+          && request.resource.data.hostNickname.size() <= 15
+          && request.resource.data.bossId is string
+          && request.resource.data.bossId.size() >= 1
+          && request.resource.data.bossId.size() <= 160
+          && request.resource.data.bossName is string
+          && request.resource.data.bossName.size() >= 1
+          && request.resource.data.bossName.size() <= 80
+          && request.resource.data.bossCategory is string
+          && request.resource.data.bossCategory.size() >= 1
+          && request.resource.data.bossCategory.size() <= 40
+          && request.resource.data.gymName is string
+          && request.resource.data.gymName.size() >= 2
+          && request.resource.data.gymName.size() <= 80
+          && request.resource.data.location is string
+          && request.resource.data.location.size() >= 3
+          && request.resource.data.location.size() <= 180
+          && request.resource.data.startsAt is timestamp
+          && request.resource.data.startsAt > request.time
+          && request.resource.data.expiresAt is timestamp
+          && request.resource.data.expiresAt > request.resource.data.startsAt
+          && request.resource.data.weather in [
+            'SIN_CLIMA', 'SOLEADO', 'PARCIAL_NUBLADO', 'NUBLADO',
+            'LLUVIOSO', 'VIENTO', 'NIEVE', 'NIEBLA'
+          ]
+          && request.resource.data.gymTeam in [
+            'NEUTRAL', 'MYSTIC', 'VALOR', 'INSTINCT'
+          ]
+          && request.resource.data.mode in ['REMOTA', 'PRESENCIAL']
+          && request.resource.data.status == 'ESPERANDO'
+          && request.resource.data.maxRemoteRequests == 10
+          && request.resource.data.participantCount == 0
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      // Los entrenadores autenticados pueden consultar salas.
+      allow get, list: if signedIn();
+
+      // Solo se permite crear salas con un perfil completo y datos válidos.
+      allow create: if hasCompleteTrainerProfile() && validRoomCreation();
+
+      // Las modificaciones y eliminaciones se habilitarán con las reglas
+      // transaccionales de anfitrión, participantes y cola en la siguiente fase.
+      allow update, delete: if false;
     }
 
     match /{document=**} {
