@@ -305,7 +305,35 @@ private fun pokemonNameSpanish(value: String): String {
     return localized[normalized] ?: normalized
 }
 
-private fun pokemonTypeSpanish(value: String): String = when (value.trim().lowercase()) {
+private fun canonicalPokemonType(value: String): String {
+    val key = value.trim().lowercase(java.util.Locale.ROOT)
+        .replace(" ", "")
+        .replace("-", "")
+        .replace("_", "")
+    return when (key) {
+        "normal" -> "normal"
+        "fire", "fuego" -> "fire"
+        "water", "agua" -> "water"
+        "electric", "eléctrico", "electrico" -> "electric"
+        "grass", "planta" -> "grass"
+        "ice", "hielo" -> "ice"
+        "fighting", "lucha" -> "fighting"
+        "poison", "veneno" -> "poison"
+        "ground", "tierra" -> "ground"
+        "flying", "volador" -> "flying"
+        "psychic", "psíquico", "psiquico" -> "psychic"
+        "bug", "bicho" -> "bug"
+        "rock", "roca" -> "rock"
+        "ghost", "fantasma" -> "ghost"
+        "dragon", "dragón" -> "dragon"
+        "dark", "siniestro" -> "dark"
+        "steel", "acero" -> "steel"
+        "fairy", "hada" -> "fairy"
+        else -> key
+    }
+}
+
+private fun pokemonTypeSpanish(value: String): String = when (canonicalPokemonType(value)) {
     "normal" -> "Normal"
     "fire" -> "Fuego"
     "water" -> "Agua"
@@ -324,7 +352,7 @@ private fun pokemonTypeSpanish(value: String): String = when (value.trim().lower
     "dark" -> "Siniestro"
     "steel" -> "Acero"
     "fairy" -> "Hada"
-    else -> value
+    else -> value.trim().replaceFirstChar { it.uppercase() }
 }
 
 private fun weatherBoostsForTypes(types: List<String>): List<String> {
@@ -340,7 +368,7 @@ private fun weatherBoostsForTypes(types: List<String>): List<String> {
         "water" to "🌧️ Lluvioso",
         "bug" to "🌧️ Lluvioso",
         "electric" to "🌧️ Lluvioso",
-        "dragon" to "🌪️ Viento",
+        "dragon" to "🪁 Viento",
         "psychic" to "🌪️ Viento",
         "flying" to "🌪️ Viento",
         "steel" to "❄️ Nieve",
@@ -348,5 +376,5 @@ private fun weatherBoostsForTypes(types: List<String>): List<String> {
         "ghost" to "🌫️ Niebla",
         "dark" to "🌫️ Niebla"
     )
-    return types.mapNotNull { weatherByType[it.trim().lowercase()] }.distinct()
+    return types.mapNotNull { weatherByType[canonicalPokemonType(it)] }.distinct()
 }
