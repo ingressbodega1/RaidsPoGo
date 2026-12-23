@@ -277,7 +277,7 @@ private fun formatUpdatedAt(value: String): String {
 }
 
 
-private fun pokemonNameSpanish(value: String): String {
+fun pokemonNameSpanish(value: String): String {
     val normalized = value.trim()
     val localized = mapOf(
         "Type: Null" to "Código Cero",
