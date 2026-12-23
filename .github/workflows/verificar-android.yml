@@ -38,11 +38,3 @@ jobs:
 
       - name: Ejecutar pruebas y compilar
         run: gradle --no-daemon testDebugUnitTest assembleDebug
-
-      - name: Guardar APK de verificación
-        uses: actions/upload-artifact@v4
-        with:
-          name: Raids-PoGo-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
