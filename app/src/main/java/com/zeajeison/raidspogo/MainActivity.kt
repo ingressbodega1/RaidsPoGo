@@ -45,6 +45,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zeajeison.raidspogo.ui.auth.AuthScreen
 import com.zeajeison.raidspogo.ui.auth.AuthViewModel
 import com.zeajeison.raidspogo.ui.profile.TrainerProfileScreen
+import com.zeajeison.raidspogo.ui.raids.RaidCatalogScreen
 
 private val AzulRaids = Color(0xFF477DDB)
 private val FondoRaids = Color(0xFF10141D)
@@ -137,11 +138,7 @@ private fun PantallaPrincipal(
                     alCrearIncursion = { seccionSeleccionada = 1 },
                     alVerColas = { seccionSeleccionada = 2 }
                 )
-                1 -> PantallaSeccion(
-                    titulo = "Incursiones",
-                    descripcion = "Aquí podrás explorar incursiones disponibles y crear una sala como anfitrión.",
-                    detalle = "Próximo módulo: creación y búsqueda de salas."
-                )
+                1 -> RaidCatalogScreen()
                 2 -> PantallaSeccion(
                     titulo = "Colas de espera",
                     descripcion = "Consulta tu posición como entrenador remoto o administra las solicitudes de tu sala.",
