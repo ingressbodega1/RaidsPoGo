@@ -7,13 +7,14 @@ on:
   pull_request:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   compilar:
-    name: Pruebas y APK de verificación
+    name: Pruebas y APK Debug
     runs-on: ubuntu-latest
 
     steps:
@@ -38,3 +39,22 @@ jobs:
 
       - name: Ejecutar pruebas y compilar
         run: gradle --no-daemon testDebugUnitTest assembleDebug
+
+      - name: Preparar APK Debug
+        if: github.event_name != 'pull_request'
+        run: cp app/build/outputs/apk/debug/app-debug.apk Raids-PoGo-debug.apk
+
+      - name: Publicar APK Debug como pre-release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: debug-${{ github.run_number }}
+          name: Raids PoGo Debug #${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          make_latest: false
+          generate_release_notes: false
+          body: |
+            APK Debug de pruebas generado automáticamente.
+            No es una versión Release para distribución.
+          files: Raids-PoGo-debug.apk
