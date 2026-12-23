@@ -26,6 +26,7 @@ data class RaidBoss(
 data class RaidCatalog(
     val bosses: List<RaidBoss>,
     val updatedAt: String?,
+    val dataChanged: Boolean = false,
     val source: String = "Leak Duck"
 )
 
@@ -54,7 +55,8 @@ class RaidCatalogRepository(context: Context) {
             parseCatalog(
                 raidsJson,
                 eventsJson,
-                preferences.getString(CACHE_UPDATED, null)
+                preferences.getString(CACHE_UPDATED, null),
+                dataChanged = false
             )
         }.getOrNull()
     }
@@ -65,6 +67,8 @@ class RaidCatalogRepository(context: Context) {
         val files = manifest.optJSONObject("files")
         val raidHash = files?.optJSONObject("raid_bosses.json")?.optString("sha256")
         val eventsHash = files?.optJSONObject("events.json")?.optString("sha256")
+        val cachedRaidText = preferences.getString(CACHE_RAIDS, null)
+        val cachedEventsText = preferences.getString(CACHE_EVENTS, null)
         val currentRaidHash = preferences.getString("raid_hash", null)
         val currentEventsHash = preferences.getString("events_hash", null)
 
@@ -79,9 +83,12 @@ class RaidCatalogRepository(context: Context) {
             download(EVENTS_URL)
         }
 
-        val updatedAt = files?.optJSONObject("raid_bosses.json")
-            ?.optString("updated_at")
-        val catalog = parseCatalog(raidsText, eventsText, updatedAt)
+        val dataChanged = raidsText != cachedRaidText || eventsText != cachedEventsText
+        val updatedAt = listOf(
+            files?.optJSONObject("raid_bosses.json")?.optString("updated_at"),
+            files?.optJSONObject("events.json")?.optString("updated_at")
+        ).filterNotNull().filter { it.isNotBlank() }.maxOrNull()
+        val catalog = parseCatalog(raidsText, eventsText, updatedAt, dataChanged)
 
         preferences.edit()
             .putString(CACHE_RAIDS, raidsText)
@@ -116,7 +123,8 @@ class RaidCatalogRepository(context: Context) {
     private fun parseCatalog(
         raidsText: String,
         eventsText: String,
-        updatedAt: String?
+        updatedAt: String?,
+        dataChanged: Boolean
     ): RaidCatalog {
         val bosses = mutableListOf<RaidBoss>()
         val raidsRoot = JSONObject(raidsText)
@@ -152,7 +160,7 @@ class RaidCatalogRepository(context: Context) {
             }
         }
 
-        val eventBosses = parseSuperMegaEvents(eventsText)
+        val eventBosses = parseActiveSuperMegaEvents(eventsText, System.currentTimeMillis())
         val unique = (bosses + eventBosses).distinctBy { it.id }
         return RaidCatalog(
             bosses = unique.sortedWith(
@@ -160,56 +168,87 @@ class RaidCatalogRepository(context: Context) {
                     .thenBy { it.category }
                     .thenBy { it.name.lowercase() }
             ),
-            updatedAt = updatedAt
+            updatedAt = updatedAt,
+            dataChanged = dataChanged
         )
     }
 
-    private fun parseSuperMegaEvents(eventsText: String): List<RaidBoss> {
+    private fun parseActiveSuperMegaEvents(
+        eventsText: String,
+        nowMillis: Long
+    ): List<RaidBoss> {
         val result = mutableListOf<RaidBoss>()
-        val root = JSONObject(eventsText)
-        collectSuperMegaEvents(root, result)
+        collectActiveSuperMegaEvents(JSONObject(eventsText), result, nowMillis)
         return result
     }
 
-    private fun collectSuperMegaEvents(value: Any?, result: MutableList<RaidBoss>) {
+    private fun collectActiveSuperMegaEvents(
+        value: Any?,
+        result: MutableList<RaidBoss>,
+        nowMillis: Long
+    ) {
         when (value) {
             is JSONArray -> {
                 for (index in 0 until value.length()) {
-                    collectSuperMegaEvents(value.opt(index), result)
+                    collectActiveSuperMegaEvents(value.opt(index), result, nowMillis)
                 }
             }
             is JSONObject -> {
                 val title = value.optString("title")
                 if (title.contains("super mega", ignoreCase = true)) {
-                    val details = value.optJSONObject("details")
-                    val raids = details?.optJSONArray("raids")
-                    if (raids != null) {
-                        for (index in 0 until raids.length()) {
-                            val raid = raids.optJSONObject(index) ?: continue
-                            val name = raid.optString("name").takeIf { it.isNotBlank() } ?: continue
-                            result += RaidBoss(
-                                id = "supermega:$title:$name",
-                                name = name,
-                                category = "Super Mega",
-                                types = emptyList(),
-                                normalMinCp = null,
-                                normalMaxCp = null,
-                                boostedMinCp = null,
-                                boostedMaxCp = null,
-                                shinyAvailable = raid.optBoolean("shiny_available", false),
-                                isShadow = false,
-                                isSuperMega = true,
-                                eventTitle = title,
-                                eventStart = value.optString("start_time").takeIf { it.isNotBlank() },
-                                eventEnd = value.optString("end_time").takeIf { it.isNotBlank() }
-                            )
+                    val startText = value.optString("start_time").takeIf { it.isNotBlank() }
+                    val endText = value.optString("end_time").takeIf { it.isNotBlank() }
+                    val localTime = value.optBoolean("is_local_time", false)
+                    val startMillis = startText?.let { parseEventTime(it, localTime) }
+                    val endMillis = endText?.let { parseEventTime(it, localTime) }
+                    val active = startMillis != null && endMillis != null &&
+                        nowMillis >= startMillis && nowMillis <= endMillis
+
+                    if (active) {
+                        val raids = value.optJSONObject("details")?.optJSONArray("raids")
+                        if (raids != null) {
+                            for (index in 0 until raids.length()) {
+                                val raid = raids.optJSONObject(index) ?: continue
+                                val name = raid.optString("name").takeIf { it.isNotBlank() } ?: continue
+                                result += RaidBoss(
+                                    id = "supermega:$title:$name",
+                                    name = name,
+                                    category = "Super Mega",
+                                    types = emptyList(),
+                                    normalMinCp = null,
+                                    normalMaxCp = null,
+                                    boostedMinCp = null,
+                                    boostedMaxCp = null,
+                                    shinyAvailable = raid.optBoolean("shiny_available", false),
+                                    isShadow = false,
+                                    isSuperMega = true,
+                                    eventTitle = title,
+                                    eventStart = startText,
+                                    eventEnd = endText
+                                )
+                            }
                         }
                     }
                 }
                 val keys = value.keys()
                 while (keys.hasNext()) {
-                    collectSuperMegaEvents(value.opt(keys.next()), result)
+                    collectActiveSuperMegaEvents(value.opt(keys.next()), result, nowMillis)
                 }
+            }
+        }
+    }
+
+    private fun parseEventTime(value: String, isLocalTime: Boolean): Long? {
+        return try {
+            java.time.Instant.parse(value).toEpochMilli()
+        } catch (_: java.time.format.DateTimeParseException) {
+            try {
+                val dateTime = java.time.LocalDateTime.parse(value)
+                val zone = if (isLocalTime) java.time.ZoneId.systemDefault()
+                    else java.time.ZoneOffset.UTC
+                dateTime.atZone(zone).toInstant().toEpochMilli()
+            } catch (_: java.time.format.DateTimeParseException) {
+                null
             }
         }
     }
