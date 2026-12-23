@@ -17,7 +17,7 @@ class TrainerProfileRepository(
     suspend fun loadProfile(): TrainerProfile {
         val uid = auth.currentUser?.uid
             ?: throw IllegalStateException("La sesión ha expirado. Inicia sesión nuevamente.")
-        val snapshot = firestore.collection("users").document(uid).get().await()
+        val snapshot = firestore.collection("trainerProfiles").document(uid).get().await()
         return TrainerProfile(
             nickname = snapshot.getString("nickname").orEmpty(),
             trainerCode = snapshot.getString("trainerCode").orEmpty()
@@ -32,6 +32,6 @@ class TrainerProfileRepository(
             "trainerCode" to trainerCode,
             "updatedAt" to FieldValue.serverTimestamp()
         )
-        firestore.collection("users").document(uid).set(profileData).await()
+        firestore.collection("trainerProfiles").document(uid).set(profileData).await()
     }
 }
