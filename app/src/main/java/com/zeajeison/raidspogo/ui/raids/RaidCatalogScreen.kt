@@ -1,0 +1,243 @@
+package com.zeajeison.raidspogo.ui.raids
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.zeajeison.raidspogo.data.raids.RaidBoss
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+
+private val RaidBlue = Color(0xFF477DDB)
+private val RaidSurface = Color(0xFF1B2230)
+private val RaidMuted = Color(0xFFADB8CA)
+private val RaidGreen = Color(0xFF77D6A3)
+
+@Composable
+fun RaidCatalogScreen(
+    catalogViewModel: RaidCatalogViewModel = viewModel()
+) {
+    val state by catalogViewModel.uiState.collectAsState()
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    "Jefes de incursión",
+                    color = Color.White,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "Catálogo dinámico de Pokémon GO",
+                    color = RaidMuted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            OutlinedButton(
+                onClick = catalogViewModel::refreshCatalog,
+                enabled = !state.isRefreshing
+            ) {
+                if (state.isRefreshing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(17.dp),
+                        strokeWidth = 2.dp,
+                        color = RaidBlue
+                    )
+                } else {
+                    Text("Actualizar")
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            state.categories.forEach { category ->
+                FilterChip(
+                    selected = state.selectedCategory == category,
+                    onClick = { catalogViewModel.selectCategory(category) },
+                    label = { Text(categoryLabel(category)) }
+                )
+            }
+        }
+
+        if (state.isOfflineData) {
+            Text(
+                "Mostrando la última copia guardada. La actualización en línea no está disponible.",
+                color = RaidMuted,
+                style = MaterialTheme.typography.bodySmall
+            )
+        } else if (state.updatedAt != null) {
+            Text(
+                "Fuente: Leak Duck · Actualización del catálogo: ${formatUpdatedAt(state.updatedAt)}",
+                color = RaidMuted,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+
+        state.errorMessage?.let {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = RaidSurface),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(
+                    it,
+                    modifier = Modifier.padding(12.dp),
+                    color = RaidMuted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+
+        when {
+            state.isLoading -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    CircularProgressIndicator(color = RaidBlue)
+                    Text("Descargando jefes actuales…", color = RaidMuted)
+                }
+            }
+            state.visibleBosses.isEmpty() -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text("No hay jefes en esta categoría.", color = RaidMuted)
+                }
+            }
+            else -> {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(state.visibleBosses, key = { it.id }) { boss ->
+                        RaidBossCard(boss)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RaidBossCard(boss: RaidBoss) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = RaidSurface),
+        shape = RoundedCornerShape(15.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    boss.name,
+                    modifier = Modifier.weight(1f),
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (boss.shinyAvailable) {
+                    AssistChip(
+                        onClick = {},
+                        label = { Text("Shiny") }
+                    )
+                }
+            }
+            Text(
+                if (boss.isSuperMega) "Super Mega · Evento especial"
+                else categoryLabel(boss.category),
+                color = if (boss.isSuperMega) RaidGreen else RaidBlue,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold
+            )
+            if (boss.types.isNotEmpty()) {
+                Text("Tipos: ${boss.types.joinToString(" / ")}", color = RaidMuted)
+            }
+            if (boss.isShadow) {
+                Text("Pokémon oscuro", color = Color(0xFFE0A0A8))
+            }
+            val cp = if (boss.normalMinCp != null && boss.normalMaxCp != null) {
+                "PC: ${boss.normalMinCp}–${boss.normalMaxCp}"
+            } else null
+            val boosted = if (boss.boostedMinCp != null && boss.boostedMaxCp != null) {
+                "Potenciado por clima: ${boss.boostedMinCp}–${boss.boostedMaxCp}"
+            } else null
+            cp?.let { Text(it, color = RaidMuted, style = MaterialTheme.typography.bodySmall) }
+            boosted?.let { Text(it, color = RaidMuted, style = MaterialTheme.typography.bodySmall) }
+            boss.eventTitle?.let {
+                Text(it, color = Color.White, style = MaterialTheme.typography.bodySmall)
+            }
+            if (boss.eventStart != null) {
+                Text(
+                    "Inicio del evento: ${boss.eventStart}",
+                    color = RaidMuted,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+    }
+}
+
+private fun categoryLabel(value: String): String = when (value) {
+    "1-Star Raids" -> "1 estrella"
+    "3-Star Raids" -> "3 estrellas"
+    "5-Star Raids" -> "5 estrellas"
+    "Mega Raids" -> "Mega"
+    "Super Mega" -> "Super Mega"
+    else -> value
+}
+
+private fun formatUpdatedAt(value: String): String {
+    return try {
+        val input = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val date = input.parse(value) ?: return value
+        SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("es", "CO")).format(date)
+    } catch (_: Exception) {
+        value
+    }
+}
