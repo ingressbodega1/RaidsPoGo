@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +41,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.zeajeison.raidspogo.ui.auth.AuthScreen
+import com.zeajeison.raidspogo.ui.auth.AuthViewModel
 
 private val AzulRaids = Color(0xFF477DDB)
 private val FondoRaids = Color(0xFF10141D)
@@ -74,6 +77,24 @@ private fun TemaRaidsPoGo(contenido: @Composable () -> Unit) {
 
 @Composable
 private fun AplicacionRaidsPoGo() {
+    val authViewModel: AuthViewModel = viewModel()
+    val usuario by authViewModel.user.collectAsState()
+
+    if (usuario == null) {
+        AuthScreen(authViewModel)
+    } else {
+        PantallaPrincipal(
+            correo = usuario?.email.orEmpty(),
+            alCerrarSesion = authViewModel::signOut
+        )
+    }
+}
+
+@Composable
+private fun PantallaPrincipal(
+    correo: String,
+    alCerrarSesion: () -> Unit
+) {
     var seccionSeleccionada by remember { mutableIntStateOf(0) }
 
     val secciones = listOf("Inicio", "Incursiones", "Colas", "Perfil")
@@ -92,7 +113,12 @@ private fun AplicacionRaidsPoGo() {
                     NavigationBarItem(
                         selected = seccionSeleccionada == indice,
                         onClick = { seccionSeleccionada = indice },
-                        icon = { androidx.compose.material3.Icon(iconos[indice], contentDescription = titulo) },
+                        icon = {
+                            androidx.compose.material3.Icon(
+                                iconos[indice],
+                                contentDescription = titulo
+                            )
+                        },
                         label = { Text(titulo) }
                     )
                 }
@@ -120,11 +146,7 @@ private fun AplicacionRaidsPoGo() {
                     descripcion = "Consulta tu posición como entrenador remoto o administra las solicitudes de tu sala.",
                     detalle = "Próximo módulo: asignación automática de plazas."
                 )
-                else -> PantallaSeccion(
-                    titulo = "Tu perfil",
-                    descripcion = "Tu cuenta, nick de Pokémon GO, código de entrenador y estado de verificación estarán aquí.",
-                    detalle = "Próximo módulo: inicio de sesión y verificación."
-                )
+                else -> PantallaPerfil(correo, alCerrarSesion)
             }
         }
     }
@@ -210,7 +232,7 @@ private fun PantallaInicioRaids(
         FilaInformativa("3", "Recibe tu turno y confirma tu participación.")
         Spacer(modifier = Modifier.weight(1f))
         Text(
-            text = "Versión 1.0.0 · Estructura inicial",
+            text = "Versión 1.0.0 · Autenticación Firebase",
             color = TextoSecundario,
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.align(Alignment.CenterHorizontally)
@@ -277,6 +299,52 @@ private fun PantallaSeccion(
                 color = TextoSecundario,
                 style = MaterialTheme.typography.bodyMedium
             )
+        }
+    }
+}
+
+@Composable
+private fun PantallaPerfil(
+    correo: String,
+    alCerrarSesion: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text(
+            text = "Tu perfil",
+            color = Color.White,
+            fontSize = 26.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = SuperficieRaids),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Cuenta Firebase", color = TextoSecundario)
+                Text(correo.ifBlank { "Correo no disponible" }, color = Color.White)
+                Text(
+                    "El perfil de entrenador y la verificación se habilitarán en el siguiente módulo.",
+                    color = TextoSecundario,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+        Button(
+            onClick = alCerrarSesion,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF9B3945))
+        ) {
+            Text("Cerrar sesión")
         }
     }
 }
