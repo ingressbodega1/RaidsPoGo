@@ -1,6 +1,7 @@
 {
   "project_info": {
     "project_number": "239628445595",
+    "firebase_url": "https://raids-pogo-default-rtdb.firebaseio.com",
     "project_id": "raids-pogo",
     "storage_bucket": "raids-pogo.firebasestorage.app"
   },
@@ -10,6 +11,25 @@
         "mobilesdk_app_id": "1:239628445595:android:b3ce5e9a317c606012e33e",
         "android_client_info": {
           "package_name": "com.zeajeison.raidspogo"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCXh2n5xoGJuBKLStW62xm5pdyNLEcOwRI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:239628445595:android:248842a67840634f12e33e",
+        "android_client_info": {
+          "package_name": "com.zeajeison.raidspogo.debug"
         }
       },
       "oauth_client": [],
