@@ -14,7 +14,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -198,9 +197,10 @@ private fun RaidBossCard(boss: RaidBoss) {
                     fontWeight = FontWeight.SemiBold
                 )
                 if (boss.shinyAvailable) {
-                    AssistChip(
-                        onClick = {},
-                        label = { Text("Shiny") }
+                    Text(
+                        "✨",
+                        fontSize = 20.sp,
+                        modifier = Modifier.padding(start = 8.dp)
                     )
                 }
             }
@@ -212,16 +212,32 @@ private fun RaidBossCard(boss: RaidBoss) {
                 fontWeight = FontWeight.Bold
             )
             if (boss.types.isNotEmpty()) {
-                Text("Tipos: ${boss.types.joinToString(" / ")}", color = RaidMuted)
+                Text(
+                    "Tipos: ${boss.types.joinToString(" / ") { pokemonTypeSpanish(it) }}",
+                    color = RaidMuted
+                )
+                val weather = weatherBoostsForTypes(boss.types)
+                if (weather.isNotEmpty()) {
+                    Text(
+                        "Potenciado por clima: ${weather.joinToString(" · ")}",
+                        color = RaidGreen,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
             if (boss.isShadow) {
-                Text("Pokémon oscuro", color = Color(0xFFE0A0A8))
+                Text(
+                    "🟣 Pokémon oscuro",
+                    color = Color(0xFFE0A0A8),
+                    fontWeight = FontWeight.Medium
+                )
             }
             val cp = if (boss.normalMinCp != null && boss.normalMaxCp != null) {
                 "PC: ${boss.normalMinCp}–${boss.normalMaxCp}"
             } else null
             val boosted = if (boss.boostedMinCp != null && boss.boostedMaxCp != null) {
-                "Potenciado por clima: ${boss.boostedMinCp}–${boss.boostedMaxCp}"
+                "PC con clima: ${boss.boostedMinCp}–${boss.boostedMaxCp}"
             } else null
             cp?.let { Text(it, color = RaidMuted, style = MaterialTheme.typography.bodySmall) }
             boosted?.let { Text(it, color = RaidMuted, style = MaterialTheme.typography.bodySmall) }
@@ -258,4 +274,79 @@ private fun formatUpdatedAt(value: String): String {
     } catch (_: Exception) {
         value
     }
+}
+
+
+private fun pokemonNameSpanish(value: String): String {
+    val normalized = value.trim()
+    val localized = mapOf(
+        "Type: Null" to "Código Cero",
+        "Great Tusk" to "Colmilargo",
+        "Scream Tail" to "Colagrito",
+        "Brute Bonnet" to "Furioseta",
+        "Flutter Mane" to "Melenaleteo",
+        "Slither Wing" to "Reptalada",
+        "Sandy Shocks" to "Pelarena",
+        "Iron Treads" to "Ferrodada",
+        "Iron Bundle" to "Ferrosaco",
+        "Iron Hands" to "Ferropalmas",
+        "Iron Jugulis" to "Ferrocuello",
+        "Iron Moth" to "Ferropolilla",
+        "Iron Thorns" to "Ferropúas",
+        "Roaring Moon" to "Bramaluna",
+        "Iron Valiant" to "Ferropaladín",
+        "Walking Wake" to "Ondulagua",
+        "Iron Leaves" to "Ferroverdor",
+        "Gouging Fire" to "Flamariete",
+        "Raging Bolt" to "Electrofuria",
+        "Iron Boulder" to "Ferromole",
+        "Iron Crown" to "Ferrotesta"
+    )
+    return localized[normalized] ?: normalized
+}
+
+private fun pokemonTypeSpanish(value: String): String = when (value.trim().lowercase()) {
+    "normal" -> "Normal"
+    "fire" -> "Fuego"
+    "water" -> "Agua"
+    "electric" -> "Eléctrico"
+    "grass" -> "Planta"
+    "ice" -> "Hielo"
+    "fighting" -> "Lucha"
+    "poison" -> "Veneno"
+    "ground" -> "Tierra"
+    "flying" -> "Volador"
+    "psychic" -> "Psíquico"
+    "bug" -> "Bicho"
+    "rock" -> "Roca"
+    "ghost" -> "Fantasma"
+    "dragon" -> "Dragón"
+    "dark" -> "Siniestro"
+    "steel" -> "Acero"
+    "fairy" -> "Hada"
+    else -> value
+}
+
+private fun weatherBoostsForTypes(types: List<String>): List<String> {
+    val weatherByType = mapOf(
+        "fire" to "☀️ Soleado / 🌙 Despejado",
+        "grass" to "☀️ Soleado / 🌙 Despejado",
+        "ground" to "☀️ Soleado / 🌙 Despejado",
+        "normal" to "⛅ Parcialmente nublado",
+        "rock" to "⛅ Parcialmente nublado",
+        "fairy" to "☁️ Nublado",
+        "fighting" to "☁️ Nublado",
+        "poison" to "☁️ Nublado",
+        "water" to "🌧️ Lluvioso",
+        "bug" to "🌧️ Lluvioso",
+        "electric" to "🌧️ Lluvioso",
+        "dragon" to "🌪️ Viento",
+        "psychic" to "🌪️ Viento",
+        "flying" to "🌪️ Viento",
+        "steel" to "❄️ Nieve",
+        "ice" to "❄️ Nieve",
+        "ghost" to "🌫️ Niebla",
+        "dark" to "🌫️ Niebla"
+    )
+    return types.mapNotNull { weatherByType[it.trim().lowercase()] }.distinct()
 }
