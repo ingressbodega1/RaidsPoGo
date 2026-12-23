@@ -190,7 +190,7 @@ private fun RaidBossCard(boss: RaidBoss) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    boss.name,
+                    pokemonNameSpanish(boss.name),
                     modifier = Modifier.weight(1f),
                     color = Color.White,
                     fontSize = 17.sp,
