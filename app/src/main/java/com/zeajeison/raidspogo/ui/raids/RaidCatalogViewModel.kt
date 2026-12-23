@@ -20,6 +20,7 @@ data class RaidCatalogUiState(
     val isRefreshing: Boolean = false,
     val isOfflineData: Boolean = false,
     val updatedAt: String? = null,
+    val refreshMessage: String? = null,
     val errorMessage: String? = null
 ) {
     val visibleBosses: List<RaidBoss>
@@ -48,6 +49,7 @@ class RaidCatalogViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.value = _uiState.value.copy(
             isLoading = _uiState.value.bosses.isEmpty(),
             isRefreshing = true,
+            refreshMessage = null,
             errorMessage = null
         )
         viewModelScope.launch {
@@ -55,12 +57,18 @@ class RaidCatalogViewModel(application: Application) : AndroidViewModel(applicat
                 val catalog = withContext(Dispatchers.IO) {
                     repository.downloadCatalog()
                 }
-                publish(catalog, offline = false)
+                val message = if (catalog.dataChanged) {
+                    "Catálogo actualizado correctamente: ${catalog.bosses.size} jefes activos."
+                } else {
+                    "El catálogo ya estaba actualizado: ${catalog.bosses.size} jefes activos."
+                }
+                publish(catalog, offline = false, refreshMessage = message)
             } catch (error: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     isRefreshing = false,
                     isOfflineData = _uiState.value.bosses.isNotEmpty(),
+                    refreshMessage = null,
                     errorMessage = if (_uiState.value.bosses.isEmpty()) {
                         "No fue posible descargar el catálogo. Comprueba tu conexión e inténtalo de nuevo."
                     } else {
@@ -73,7 +81,8 @@ class RaidCatalogViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun publish(
         catalog: com.zeajeison.raidspogo.data.raids.RaidCatalog,
-        offline: Boolean
+        offline: Boolean,
+        refreshMessage: String? = null
     ) {
         val previousCategory = _uiState.value.selectedCategory
         val categories = listOf("Todas") + catalog.bosses
@@ -87,7 +96,8 @@ class RaidCatalogViewModel(application: Application) : AndroidViewModel(applicat
             isLoading = false,
             isRefreshing = false,
             isOfflineData = offline,
-            updatedAt = catalog.updatedAt
+            updatedAt = catalog.updatedAt,
+            refreshMessage = refreshMessage
         )
     }
 }
