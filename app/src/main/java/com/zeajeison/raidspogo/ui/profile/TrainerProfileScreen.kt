@@ -86,8 +86,7 @@ fun TrainerProfileScreen(
             singleLine = true,
             enabled = !state.isLoading && !state.isSaving,
             keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.None,
-                autoCorrectEnabled = false
+                capitalization = KeyboardCapitalization.None
             )
         )
         OutlinedTextField(
