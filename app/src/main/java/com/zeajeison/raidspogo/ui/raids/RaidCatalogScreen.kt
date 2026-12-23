@@ -47,6 +47,7 @@ fun RaidCatalogScreen(
     catalogViewModel: RaidCatalogViewModel = viewModel()
 ) {
     val state by catalogViewModel.uiState.collectAsState()
+    val catalogUpdatedAt = state.updatedAt
 
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 18.dp),
@@ -104,9 +105,9 @@ fun RaidCatalogScreen(
                 color = RaidMuted,
                 style = MaterialTheme.typography.bodySmall
             )
-        } else if (state.updatedAt != null) {
+        } else if (catalogUpdatedAt != null) {
             Text(
-                "Fuente: Leak Duck · Actualización del catálogo: ${formatUpdatedAt(state.updatedAt)}",
+                "Fuente: Leak Duck · Actualización del catálogo: ${formatUpdatedAt(catalogUpdatedAt)}",
                 color = RaidMuted,
                 style = MaterialTheme.typography.labelSmall
             )
