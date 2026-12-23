@@ -39,7 +39,7 @@ class TrainerProfileViewModel(
 
     fun onTrainerCodeChanged(value: String) {
         _uiState.value = _uiState.value.copy(
-            trainerCode = value.filter(Char::isDigit).take(12),
+            trainerCode = value.filter { it in '0'..'9' }.take(12),
             isSaved = false,
             errorMessage = null,
             infoMessage = null
