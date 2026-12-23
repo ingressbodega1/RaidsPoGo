@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zeajeison.raidspogo.ui.auth.AuthScreen
 import com.zeajeison.raidspogo.ui.auth.AuthViewModel
+import com.zeajeison.raidspogo.ui.profile.TrainerProfileScreen
 
 private val AzulRaids = Color(0xFF477DDB)
 private val FondoRaids = Color(0xFF10141D)
@@ -146,7 +147,7 @@ private fun PantallaPrincipal(
                     descripcion = "Consulta tu posición como entrenador remoto o administra las solicitudes de tu sala.",
                     detalle = "Próximo módulo: asignación automática de plazas."
                 )
-                else -> PantallaPerfil(correo, alCerrarSesion)
+                else -> TrainerProfileScreen(correo, alCerrarSesion)
             }
         }
     }
