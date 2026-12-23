@@ -1,21 +1,21 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.android")
-    id("org.jetbrains.kotlin.plugin.compose")
-    id("com.google.gms.google-services")
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.google.services)
 }
 
-val claveAlmacen = System.getenv("RAIDS_KEYSTORE_PATH")
-val claveAlmacenExiste = claveAlmacen != null && file(claveAlmacen).exists()
-val contrasenaAlmacen = System.getenv("RAIDS_KEYSTORE_PASSWORD")
-val aliasClave = System.getenv("RAIDS_KEY_ALIAS")
-val contrasenaClave = System.getenv("RAIDS_KEY_PASSWORD")
-val firmaDisponible = claveAlmacenExiste &&
-    !contrasenaAlmacen.isNullOrBlank() &&
-    !aliasClave.isNullOrBlank() &&
-    !contrasenaClave.isNullOrBlank()
+val keystorePath = System.getenv("RAIDS_KEYSTORE_PATH")
+val keystoreExists = keystorePath != null && file(keystorePath).exists()
+val keystorePassword = System.getenv("RAIDS_KEYSTORE_PASSWORD")
+val keyAliasValue = System.getenv("RAIDS_KEY_ALIAS")
+val keyPasswordValue = System.getenv("RAIDS_KEY_PASSWORD")
+val signingAvailable = keystoreExists &&
+    !keystorePassword.isNullOrBlank() &&
+    !keyAliasValue.isNullOrBlank() &&
+    !keyPasswordValue.isNullOrBlank()
 
 android {
     namespace = "com.zeajeison.raidspogo"
@@ -31,12 +31,12 @@ android {
     }
 
     signingConfigs {
-        if (firmaDisponible) {
+        if (signingAvailable) {
             create("release") {
-                storeFile = file(claveAlmacen!!)
-                storePassword = contrasenaAlmacen
-                keyAlias = aliasClave
-                keyPassword = contrasenaClave
+                storeFile = file(keystorePath!!)
+                storePassword = keystorePassword
+                keyAlias = keyAliasValue
+                keyPassword = keyPasswordValue
             }
         }
     }
@@ -48,7 +48,7 @@ android {
         }
         release {
             isMinifyEnabled = false
-            if (firmaDisponible) {
+            if (signingAvailable) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
@@ -75,22 +75,22 @@ kotlin {
 }
 
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2025.04.01"))
-    implementation("androidx.activity:activity-compose:1.10.1")
-    implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.0")
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material.icons)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
 
-    // Firebase: versiones administradas por Firebase BoM.
-    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
-    implementation("com.google.firebase:firebase-auth")
-    implementation("com.google.firebase:firebase-firestore")
-    implementation("com.google.firebase:firebase-database")
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
+    implementation(libs.firebase.database)
+    implementation(libs.kotlinx.coroutines.play.services)
 
-    debugImplementation("androidx.compose.ui:ui-tooling")
-
-    testImplementation("junit:junit:4.13.2")
+    debugImplementation(libs.androidx.compose.ui.tooling)
+    testImplementation(libs.junit)
 }
