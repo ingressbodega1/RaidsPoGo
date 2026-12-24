@@ -1,5 +1,7 @@
 package com.zeajeison.raidspogo.ui.raids
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,20 +11,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -30,22 +33,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.firebase.Timestamp
+import com.zeajeison.raidspogo.R
 import com.zeajeison.raidspogo.data.raids.CreateRaidRoomRequest
 import com.zeajeison.raidspogo.data.raids.RaidBoss
 import com.zeajeison.raidspogo.data.raids.RaidRoom
 import java.text.SimpleDateFormat
-import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.ResolverStyle
 import java.util.Date
 import java.util.Locale
 
@@ -65,12 +68,8 @@ fun RaidRoomsScreen(
     var showCatalog by remember { mutableStateOf(false) }
 
     if (showCatalog) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)
-        ) {
-            OutlinedButton(onClick = { showCatalog = false }) {
-                Text("Volver a salas")
-            }
+        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            OutlinedButton(onClick = { showCatalog = false }) { Text("Volver a salas") }
             RaidCatalogScreen(catalogViewModel)
         }
         return
@@ -81,24 +80,13 @@ fun RaidRoomsScreen(
             .padding(horizontal = 16.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            "Incursiones disponibles",
-            color = Color.White,
-            fontSize = 24.sp,
-            style = MaterialTheme.typography.headlineSmall
-        )
-        Text(
-            "Consulta salas creadas por otros entrenadores o publica tu propia incursión.",
-            color = RoomsMuted,
-            style = MaterialTheme.typography.bodySmall
-        )
-        OutlinedButton(
-            onClick = { showCatalog = true },
-            modifier = Modifier.fillMaxWidth()
-        ) {
+        Text("Incursiones disponibles", color = Color.White, fontSize = 24.sp,
+            style = MaterialTheme.typography.headlineSmall)
+        Text("Consulta salas creadas por otros entrenadores o publica tu propia incursión.",
+            color = RoomsMuted, style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = { showCatalog = true }, modifier = Modifier.fillMaxWidth()) {
             Text("Consultar catálogo de jefes activos")
         }
-
         Button(
             onClick = {
                 roomsViewModel.clearMessages()
@@ -107,9 +95,7 @@ fun RaidRoomsScreen(
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = RoomsBlue),
             shape = RoundedCornerShape(12.dp)
-        ) {
-            Text(if (showCreateForm) "Cancelar creación" else "＋ Crear una sala")
-        }
+        ) { Text(if (showCreateForm) "Cancelar creación" else "＋ Crear una sala") }
 
         if (showCreateForm) {
             CreateRaidRoomForm(
@@ -124,22 +110,17 @@ fun RaidRoomsScreen(
 
         state.errorMessage?.let {
             Card(colors = CardDefaults.cardColors(containerColor = RoomsSurface)) {
-                Text(it, modifier = Modifier.padding(13.dp), color = Color(0xFFFF9D9D))
+                Text(it, Modifier.padding(13.dp), color = Color(0xFFFF9D9D))
             }
         }
         state.infoMessage?.let {
             Card(colors = CardDefaults.cardColors(containerColor = RoomsSurface)) {
-                Text(it, modifier = Modifier.padding(13.dp), color = RoomsGreen)
+                Text(it, Modifier.padding(13.dp), color = RoomsGreen)
             }
         }
 
-        Text(
-            "Salas recientes",
-            color = Color.White,
-            fontSize = 19.sp,
-            style = MaterialTheme.typography.titleLarge
-        )
-
+        Text("Salas recientes", color = Color.White, fontSize = 19.sp,
+            style = MaterialTheme.typography.titleLarge)
         when {
             state.isLoading -> {
                 CircularProgressIndicator(color = RoomsBlue)
@@ -151,16 +132,11 @@ fun RaidRoomsScreen(
                     colors = CardDefaults.cardColors(containerColor = RoomsSurface),
                     shape = RoundedCornerShape(15.dp)
                 ) {
-                    Text(
-                        "Todavía no hay salas publicadas. Puedes crear la primera.",
-                        modifier = Modifier.padding(16.dp),
-                        color = RoomsMuted
-                    )
+                    Text("Todavía no hay salas publicadas. Puedes crear la primera.",
+                        Modifier.padding(16.dp), color = RoomsMuted)
                 }
             }
-            else -> state.rooms.forEach { room ->
-                RaidRoomCard(room)
-            }
+            else -> state.rooms.forEach { room -> RaidRoomCard(room) }
         }
     }
 }
@@ -173,120 +149,72 @@ private fun CreateRaidRoomForm(
 ) {
     var selectedBossId by remember { mutableStateOf("") }
     val selectedBoss = bosses.firstOrNull { it.id == selectedBossId } ?: bosses.firstOrNull()
-    var bossMenuExpanded by remember { mutableStateOf(false) }
-    var gymName by remember { mutableStateOf("") }
-    var location by remember { mutableStateOf("") }
-    val initialStart = remember {
-        LocalDateTime.now().plusHours(2).withMinute(0).withSecond(0).withNano(0)
-    }
-    var dateText by remember { mutableStateOf(initialStart.toLocalDate().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))) }
-    var startTimeText by remember { mutableStateOf(initialStart.toLocalTime().format(DateTimeFormatter.ofPattern("HH:mm"))) }
-    var endTimeText by remember { mutableStateOf(initialStart.toLocalTime().plusHours(1).format(DateTimeFormatter.ofPattern("HH:mm"))) }
+    var showBossPicker by remember { mutableStateOf(false) }
     var weather by remember { mutableStateOf("SIN_CLIMA") }
     var gymTeam by remember { mutableStateOf("NEUTRAL") }
-    var mode by remember { mutableStateOf("REMOTA") }
     var validationError by remember { mutableStateOf<String?>(null) }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = RoomsSurface),
-        shape = RoundedCornerShape(18.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(15.dp),
-            verticalArrangement = Arrangement.spacedBy(11.dp)
-        ) {
-            Text("Nueva incursión", color = Color.White, style = MaterialTheme.typography.titleLarge)
-
-            Text("Jefe de incursión", color = RoomsMuted)
-            Box {
-                OutlinedTextField(
-                    value = selectedBoss?.let { pokemonNameSpanish(it.name) } ?: "",
-                    onValueChange = {},
-                    modifier = Modifier.fillMaxWidth().clickable { bossMenuExpanded = true },
-                    readOnly = true,
-                    enabled = bosses.isNotEmpty(),
-                    label = { Text("Selecciona un jefe activo") },
-                    trailingIcon = { Text("▾", color = RoomsMuted) }
-                )
-                DropdownMenu(
-                    expanded = bossMenuExpanded,
-                    onDismissRequest = { bossMenuExpanded = false },
-                    modifier = Modifier.heightIn(max = 320.dp)
-                ) {
-                    bosses.forEach { boss ->
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(pokemonNameSpanish(boss.name))
+    if (showBossPicker) {
+        AlertDialog(
+            onDismissRequest = { showBossPicker = false },
+            title = { Text("Selecciona el jefe de incursión") },
+            text = {
+                if (bosses.isEmpty()) {
+                    Text("El catálogo todavía se está cargando.")
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 430.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(bosses, key = { it.id }) { boss ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    selectedBossId = boss.id
+                                    showBossPicker = false
+                                },
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (boss.id == selectedBoss?.id)
+                                        Color(0xFF263B59) else RoomsSurface
+                                )
+                            ) {
+                                Column(Modifier.padding(11.dp)) {
+                                    Text(pokemonNameSpanish(boss.name), color = Color.White)
                                     Text(
                                         if (boss.isSuperMega) "Super Mega" else boss.category,
                                         color = RoomsMuted,
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                 }
-                            },
-                            onClick = {
-                                selectedBossId = boss.id
-                                bossMenuExpanded = false
                             }
-                        )
+                        }
                     }
                 }
-            }
-            if (bosses.isEmpty()) {
-                Text("El catálogo todavía se está cargando. Intenta de nuevo en unos segundos.", color = RoomsMuted)
-            }
+            },
+            confirmButton = {
+                OutlinedButton(onClick = { showBossPicker = false }) { Text("Cerrar") }
+            },
+            containerColor = Color(0xFF202A3A),
+            titleContentColor = Color.White,
+            textContentColor = RoomsMuted
+        )
+    }
 
-            OutlinedTextField(
-                value = gymName,
-                onValueChange = { gymName = it.take(80); validationError = null },
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = RoomsSurface),
+        shape = RoundedCornerShape(18.dp)
+    ) {
+        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            Text("Nueva incursión", color = Color.White, style = MaterialTheme.typography.titleLarge)
+            Text("Jefe de incursión", color = RoomsMuted)
+            OutlinedButton(
+                onClick = { showBossPicker = true },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("Nombre del gimnasio") },
-                singleLine = true
-            )
-            OutlinedTextField(
-                value = location,
-                onValueChange = { location = it.take(180); validationError = null },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Ubicación o referencia") },
-                placeholder = { Text("Barrio, ciudad o dirección aproximada") },
-                supportingText = { Text("No publiques información privada; usa una referencia del lugar.") }
-            )
-
-            Text("Fecha de la incursión (dd/MM/aaaa)", color = RoomsMuted)
-            OutlinedTextField(
-                value = dateText,
-                onValueChange = { dateText = it.take(10); validationError = null },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                placeholder = { Text("23/12/2026") }
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = startTimeText,
-                    onValueChange = { startTimeText = it.take(5); validationError = null },
-                    modifier = Modifier.weight(1f),
-                    label = { Text("Hora inicio") },
-                    singleLine = true,
-                    placeholder = { Text("18:30") }
-                )
-                OutlinedTextField(
-                    value = endTimeText,
-                    onValueChange = { endTimeText = it.take(5); validationError = null },
-                    modifier = Modifier.weight(1f),
-                    label = { Text("Vence") },
-                    singleLine = true,
-                    placeholder = { Text("19:30") }
-                )
+                enabled = bosses.isNotEmpty()
+            ) {
+                Text(selectedBoss?.let { pokemonNameSpanish(it.name) }
+                    ?: if (bosses.isEmpty()) "Cargando catálogo…" else "Selecciona un jefe activo")
             }
-
-            Text("Modalidad", color = RoomsMuted)
-            ChoiceChips(
-                values = listOf("REMOTA" to "Remota", "PRESENCIAL" to "Presencial"),
-                selected = mode,
-                onSelected = { mode = it }
-            )
 
             Text("Clima", color = RoomsMuted)
             ChoiceChips(
@@ -305,15 +233,36 @@ private fun CreateRaidRoomForm(
             )
 
             Text("Equipo del gimnasio", color = RoomsMuted)
-            ChoiceChips(
-                values = listOf(
-                    "NEUTRAL" to "Neutral",
-                    "MYSTIC" to "🔵 Místico",
-                    "VALOR" to "🔴 Valor",
-                    "INSTINCT" to "🟡 Instinto"
-                ),
-                selected = gymTeam,
-                onSelected = { gymTeam = it }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                TeamOption(
+                    modifier = Modifier.weight(1f),
+                    name = "Instinto",
+                    image = R.drawable.ic_team_instinct,
+                    selected = gymTeam == "INSTINCT",
+                    onClick = { gymTeam = "INSTINCT" }
+                )
+                TeamOption(
+                    modifier = Modifier.weight(1f),
+                    name = "Valor",
+                    image = R.drawable.ic_team_valor,
+                    selected = gymTeam == "VALOR",
+                    onClick = { gymTeam = "VALOR" }
+                )
+                TeamOption(
+                    modifier = Modifier.weight(1f),
+                    name = "Sabiduría",
+                    image = R.drawable.ic_team_mystic,
+                    selected = gymTeam == "MYSTIC",
+                    onClick = { gymTeam = "MYSTIC" }
+                )
+            }
+            FilterChip(
+                selected = gymTeam == "NEUTRAL",
+                onClick = { gymTeam = "NEUTRAL" },
+                label = { Text("Gimnasio neutral / sin equipo") }
             )
 
             validationError?.let {
@@ -322,46 +271,27 @@ private fun CreateRaidRoomForm(
 
             Button(
                 onClick = {
-                    try {
-                        val dateFormatter = DateTimeFormatter.ofPattern("dd/MM/uuuu")
-                            .withResolverStyle(ResolverStyle.STRICT)
-                        val date = LocalDate.parse(dateText, dateFormatter)
-                        val startTime = LocalTime.parse(startTimeText, DateTimeFormatter.ofPattern("HH:mm"))
-                        var endTime = LocalTime.parse(endTimeText, DateTimeFormatter.ofPattern("HH:mm"))
-                        val start = LocalDateTime.of(date, startTime)
-                        var end = LocalDateTime.of(date, endTime)
-                        if (!end.isAfter(start)) {
-                            end = end.plusDays(1)
-                        }
-                        if (selectedBoss == null) {
-                            throw IllegalArgumentException("Selecciona un jefe de incursión activo.")
-                        }
-                        if (gymName.trim().length < 2) {
-                            throw IllegalArgumentException("Escribe el nombre del gimnasio.")
-                        }
-                        if (location.trim().length < 3) {
-                            throw IllegalArgumentException("Escribe una ubicación o referencia válida.")
-                        }
-                        if (!start.isAfter(LocalDateTime.now())) {
-                            throw IllegalArgumentException("La hora de inicio debe ser futura.")
-                        }
+                    if (selectedBoss == null) {
+                        validationError = "Selecciona un jefe de incursión activo."
+                    } else {
+                        val now = LocalDateTime.now()
+                        val start = now.plusHours(2)
+                        val end = now.plusHours(3)
                         val zone = ZoneId.systemDefault()
                         onCreate(
                             CreateRaidRoomRequest(
                                 bossId = selectedBoss.id,
                                 bossName = pokemonNameSpanish(selectedBoss.name),
                                 bossCategory = selectedBoss.category,
-                                gymName = gymName.trim(),
-                                location = location.trim(),
+                                gymName = "No especificado",
+                                location = "No especificada",
                                 startsAt = Timestamp(Date.from(start.atZone(zone).toInstant())),
                                 expiresAt = Timestamp(Date.from(end.atZone(zone).toInstant())),
                                 weather = weather,
                                 gymTeam = gymTeam,
-                                mode = mode
+                                mode = "REMOTA"
                             )
                         )
-                    } catch (error: Exception) {
-                        validationError = error.message ?: "Revisa los datos del formulario."
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -372,6 +302,44 @@ private fun CreateRaidRoomForm(
                 if (isCreating) CircularProgressIndicator(color = Color.White)
                 else Text("Publicar incursión")
             }
+        }
+    }
+}
+
+@Composable
+private fun TeamOption(
+    modifier: Modifier,
+    name: String,
+    image: Int,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = modifier
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) RoomsBlue else Color(0xFF465267),
+                shape = RoundedCornerShape(13.dp)
+            )
+            .clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) Color(0xFF263B59) else Color(0xFF242D3B)
+        ),
+        shape = RoundedCornerShape(13.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp, horizontal = 3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Image(
+                painter = painterResource(image),
+                contentDescription = "Equipo $name",
+                modifier = Modifier.size(70.dp),
+                contentScale = ContentScale.Fit
+            )
+            Text(name, color = Color.White, fontSize = 11.sp)
+            if (selected) Text("Seleccionado", color = RoomsGreen, fontSize = 9.sp)
         }
     }
 }
@@ -404,11 +372,8 @@ private fun RaidRoomCard(room: RaidRoom) {
         colors = CardDefaults.cardColors(containerColor = RoomsSurface),
         shape = RoundedCornerShape(15.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(15.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row {
+        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     room.bossName,
                     modifier = Modifier.weight(1f),
@@ -421,16 +386,8 @@ private fun RaidRoomCard(room: RaidRoom) {
                     style = MaterialTheme.typography.labelMedium
                 )
             }
-            Text("${room.bossCategory} · ${if (room.mode == "REMOTA") "Remota" else "Presencial"}", color = RoomsBlue)
+            Text(room.bossCategory, color = RoomsBlue)
             Text("Anfitrión: ${room.hostNickname}", color = RoomsMuted)
-            Text("Gimnasio: ${room.gymName}", color = Color.White)
-            Text("Ubicación: ${room.location}", color = RoomsMuted)
-            room.startsAt?.let {
-                Text("Inicio: ${formatRoomTime(it.toDate())}", color = Color.White)
-            }
-            room.expiresAt?.let {
-                Text("Vence: ${formatRoomTime(it.toDate())}", color = RoomsMuted)
-            }
             Text(
                 "Clima: ${weatherLabel(room.weather)} · Equipo: ${teamLabel(room.gymTeam)}",
                 color = RoomsMuted,
@@ -439,9 +396,6 @@ private fun RaidRoomCard(room: RaidRoom) {
         }
     }
 }
-
-private fun formatRoomTime(date: Date): String =
-    SimpleDateFormat("dd/MM/yyyy · HH:mm", Locale("es", "CO")).format(date)
 
 private fun weatherLabel(value: String): String = when (value) {
     "SIN_CLIMA" -> "Sin clima"
@@ -457,7 +411,7 @@ private fun weatherLabel(value: String): String = when (value) {
 
 private fun teamLabel(value: String): String = when (value) {
     "NEUTRAL" -> "Neutral"
-    "MYSTIC" -> "Místico"
+    "MYSTIC" -> "Sabiduría"
     "VALOR" -> "Valor"
     "INSTINCT" -> "Instinto"
     else -> value
