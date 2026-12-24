@@ -223,16 +223,8 @@ private fun CreateRaidRoomForm(
 
             selectedBoss?.let { boss ->
                 val context = LocalContext.current
-                val imageName = pokemonImageResourceName(boss.name)
-                val pokemonBitmap = remember(boss.id, imageName) {
-                    runCatching {
-                        val stream = try {
-                            context.assets.open("pokemon-images/$imageName.webp")
-                        } catch (_: Exception) {
-                            context.assets.open("pokemon-images/$imageName.png")
-                        }
-                        stream.use { BitmapFactory.decodeStream(it) }
-                    }.getOrNull()
+                val pokemonBitmap = remember(boss.id, boss.name, boss.isShadow, boss.isSuperMega) {
+                    loadPokemonImage(context, boss)
                 }
                 if (pokemonBitmap != null) {
                     Row(
@@ -460,14 +452,7 @@ private fun RaidRoomCard(room: RaidRoom) {
     }
 }
 
-private fun pokemonImageResourceName(name: String): String {
-    val normalized = Normalizer.normalize(name, Normalizer.Form.NFD)
-        .replace(Regex("\\p{M}+"), "")
-        .lowercase(Locale.ROOT)
-        .replace(Regex("[^a-z0-9]+"), "_")
-        .trim('_')
-    return "pokemon_$normalized"
-}
+
 
 private fun weatherLabel(value: String): String = when (value) {
     "SIN_CLIMA" -> "Sin clima"
