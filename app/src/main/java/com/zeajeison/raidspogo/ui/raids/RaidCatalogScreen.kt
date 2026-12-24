@@ -215,19 +215,10 @@ private fun RaidBossCard(boss: RaidBoss) {
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold
                 )
-                if (pokemonBitmap != null) {
-                    Image(
-                        bitmap = pokemonBitmap.asImageBitmap(),
-                        contentDescription = pokemonNameSpanish(boss.name),
-                        modifier = Modifier.size(30.dp),
-                        contentScale = ContentScale.Fit
-                    )
-                }
                 if (boss.shinyAvailable) {
                     Text(
                         "✨",
-                        fontSize = 20.sp,
-                        modifier = Modifier.padding(start = 5.dp)
+                        fontSize = 20.sp
                     )
                 }
             }
@@ -238,19 +229,45 @@ private fun RaidBossCard(boss: RaidBoss) {
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold
             )
-            if (boss.types.isNotEmpty()) {
-                Text(
-                    "Tipos: ${boss.types.joinToString(" / ") { pokemonTypeSpanish(it) }}",
-                    color = RaidMuted
-                )
-                val weather = weatherBoostsForTypes(boss.types)
-                if (weather.isNotEmpty()) {
+            val weather = weatherBoostsForTypes(boss.types)
+            val cp = if (boss.normalMinCp != null && boss.normalMaxCp != null) {
+                "${boss.normalMinCp}–${boss.normalMaxCp}"
+            } else "—"
+            val boosted = if (boss.boostedMinCp != null && boss.boostedMaxCp != null) {
+                "${boss.boostedMinCp}–${boss.boostedMaxCp}"
+            } else "—"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
                     Text(
-                        "Potenciado por clima: ${weather.joinToString(" · ")}",
+                        "Tipo: ${boss.types.joinToString(" / ") { pokemonTypeSpanish(it) }.ifBlank { "—" }}",
+                        color = RaidMuted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "Potenciado: ${weather.joinToString(" · ").ifBlank { "—" }}",
                         color = RaidGreen,
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium
                     )
+                    Text("PC: $cp", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                    Text("PC con clima: $boosted", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                }
+                if (pokemonBitmap != null) {
+                    Image(
+                        bitmap = pokemonBitmap.asImageBitmap(),
+                        contentDescription = pokemonNameSpanish(boss.name),
+                        modifier = Modifier.width(92.dp).size(112.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                } else {
+                    Spacer(modifier = Modifier.width(92.dp))
                 }
             }
             if (boss.isShadow) {
@@ -260,14 +277,6 @@ private fun RaidBossCard(boss: RaidBoss) {
                     fontWeight = FontWeight.Medium
                 )
             }
-            val cp = if (boss.normalMinCp != null && boss.normalMaxCp != null) {
-                "PC: ${boss.normalMinCp}–${boss.normalMaxCp}"
-            } else null
-            val boosted = if (boss.boostedMinCp != null && boss.boostedMaxCp != null) {
-                "PC con clima: ${boss.boostedMinCp}–${boss.boostedMaxCp}"
-            } else null
-            cp?.let { Text(it, color = RaidMuted, style = MaterialTheme.typography.bodySmall) }
-            boosted?.let { Text(it, color = RaidMuted, style = MaterialTheme.typography.bodySmall) }
             boss.eventTitle?.let {
                 Text(it, color = Color.White, style = MaterialTheme.typography.bodySmall)
             }
