@@ -65,6 +65,7 @@ service cloud.firestore {
             'status',
             'maxRemoteRequests',
             'participantCount',
+            'requiredParticipants',
             'createdAt',
             'updatedAt'
           ])
@@ -84,6 +85,7 @@ service cloud.firestore {
             'status',
             'maxRemoteRequests',
             'participantCount',
+            'requiredParticipants',
             'createdAt',
             'updatedAt'
           ])
@@ -121,6 +123,9 @@ service cloud.firestore {
           && request.resource.data.status == 'ESPERANDO'
           && request.resource.data.maxRemoteRequests == 10
           && request.resource.data.participantCount == 0
+          && request.resource.data.requiredParticipants is int
+          && request.resource.data.requiredParticipants >= 1
+          && request.resource.data.requiredParticipants <= 10
           && request.resource.data.createdAt == request.time
           && request.resource.data.updatedAt == request.time;
       }
