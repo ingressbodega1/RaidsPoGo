@@ -1,5 +1,6 @@
 package com.zeajeison.raidspogo.ui.raids
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
@@ -196,16 +197,8 @@ private fun RaidBossCard(boss: RaidBoss) {
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             val context = LocalContext.current
-            val imageName = catalogPokemonImageResourceName(boss.name)
-            val pokemonBitmap = remember(boss.id, imageName) {
-                runCatching {
-                    val stream = try {
-                        context.assets.open("pokemon-images/$imageName.webp")
-                    } catch (_: Exception) {
-                        context.assets.open("pokemon-images/$imageName.png")
-                    }
-                    stream.use { BitmapFactory.decodeStream(it) }
-                }.getOrNull()
+            val pokemonBitmap = remember(boss.id, boss.name, boss.isShadow, boss.isSuperMega) {
+                loadPokemonImage(context, boss)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -292,13 +285,49 @@ private fun RaidBossCard(boss: RaidBoss) {
 }
 
 
-private fun catalogPokemonImageResourceName(name: String): String {
-    val normalized = Normalizer.normalize(name, Normalizer.Form.NFD)
+/**
+ * Carga la imagen específica de la variante del jefe.
+ * Prioridad: variante exacta (incluido oscuro), alias de forma y finalmente imagen base.
+ */
+fun loadPokemonImage(context: android.content.Context, boss: RaidBoss): Bitmap? {
+    fun slug(value: String): String = Normalizer.normalize(value, Normalizer.Form.NFD)
         .replace(Regex("\\p{M}+"), "")
         .lowercase(Locale.ROOT)
         .replace(Regex("[^a-z0-9]+"), "_")
         .trim('_')
-    return "pokemon_$normalized"
+
+    val slugs = linkedSetOf<String>()
+    val full = slug(boss.name)
+    if (full.isNotBlank()) slugs += full
+
+    // Admite nombres que comienzan por la forma, además de los que la incluyen al final.
+    val prefixes = listOf("origin_forme_", "origin_form_", "altered_forme_", "altered_form_", "mega_", "primal_")
+    prefixes.firstOrNull { full.startsWith(it) }?.let { prefix ->
+        full.removePrefix(prefix).takeIf { it.isNotBlank() }?.let { base ->
+            slugs += base
+            slugs += "${base}_${prefix.removeSuffix("_")}"
+        }
+    }
+    if (boss.isSuperMega) {
+        slugs += "super_mega_$full"
+        slugs += "${full}_super_mega"
+    }
+
+    val stems = linkedSetOf<String>()
+    if (boss.isShadow) slugs.forEach { stems += "pokemon_${it}_shadow" }
+    slugs.forEach { stems += "pokemon_$it" }
+
+    for (stem in stems) {
+        for (extension in listOf("webp", "png")) {
+            val bitmap = runCatching {
+                context.assets.open("pokemon-images/$stem.$extension").use {
+                    BitmapFactory.decodeStream(it)
+                }
+            }.getOrNull()
+            if (bitmap != null) return bitmap
+        }
+    }
+    return null
 }
 
 private fun categoryLabel(value: String): String = when (value) {
