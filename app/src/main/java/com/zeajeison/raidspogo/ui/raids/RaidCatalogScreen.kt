@@ -1,5 +1,7 @@
 package com.zeajeison.raidspogo.ui.raids
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -24,14 +26,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zeajeison.raidspogo.data.raids.RaidBoss
+import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -188,6 +195,18 @@ private fun RaidBossCard(boss: RaidBoss) {
             modifier = Modifier.padding(15.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
+            val context = LocalContext.current
+            val imageName = catalogPokemonImageResourceName(boss.name)
+            val pokemonBitmap = remember(boss.id, imageName) {
+                runCatching {
+                    val stream = try {
+                        context.assets.open("pokemon-images/$imageName.webp")
+                    } catch (_: Exception) {
+                        context.assets.open("pokemon-images/$imageName.png")
+                    }
+                    stream.use { BitmapFactory.decodeStream(it) }
+                }.getOrNull()
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     pokemonNameSpanish(boss.name),
@@ -196,11 +215,19 @@ private fun RaidBossCard(boss: RaidBoss) {
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold
                 )
+                if (pokemonBitmap != null) {
+                    Image(
+                        bitmap = pokemonBitmap.asImageBitmap(),
+                        contentDescription = pokemonNameSpanish(boss.name),
+                        modifier = Modifier.size(30.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                }
                 if (boss.shinyAvailable) {
                     Text(
                         "✨",
                         fontSize = 20.sp,
-                        modifier = Modifier.padding(start = 8.dp)
+                        modifier = Modifier.padding(start = 5.dp)
                     )
                 }
             }
@@ -253,6 +280,16 @@ private fun RaidBossCard(boss: RaidBoss) {
             }
         }
     }
+}
+
+
+private fun catalogPokemonImageResourceName(name: String): String {
+    val normalized = Normalizer.normalize(name, Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "")
+        .lowercase(Locale.ROOT)
+        .replace(Regex("[^a-z0-9]+"), "_")
+        .trim('_')
+    return "pokemon_$normalized"
 }
 
 private fun categoryLabel(value: String): String = when (value) {
