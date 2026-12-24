@@ -37,7 +37,8 @@ data class CreateRaidRoomRequest(
     val expiresAt: Timestamp,
     val weather: String,
     val gymTeam: String,
-    val mode: String
+    val mode: String,
+    val requiredParticipants: Int
 )
 
 class RaidRoomRepository(
@@ -113,6 +114,7 @@ class RaidRoomRepository(
             "status" to STATUS_WAITING,
             "maxRemoteRequests" to MAX_REMOTE_REQUESTS,
             "participantCount" to 0,
+            "requiredParticipants" to request.requiredParticipants,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
