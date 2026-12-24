@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -47,6 +48,7 @@ import com.zeajeison.raidspogo.data.raids.CreateRaidRoomRequest
 import com.zeajeison.raidspogo.data.raids.RaidBoss
 import com.zeajeison.raidspogo.data.raids.RaidRoom
 import java.text.SimpleDateFormat
+import java.text.Normalizer
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Date
@@ -152,6 +154,7 @@ private fun CreateRaidRoomForm(
     var showBossPicker by remember { mutableStateOf(false) }
     var weather by remember { mutableStateOf("SIN_CLIMA") }
     var gymTeam by remember { mutableStateOf("NEUTRAL") }
+    var requiredParticipants by remember { mutableStateOf(5) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     if (showBossPicker) {
@@ -214,6 +217,56 @@ private fun CreateRaidRoomForm(
             ) {
                 Text(selectedBoss?.let { pokemonNameSpanish(it.name) }
                     ?: if (bosses.isEmpty()) "Cargando catálogo…" else "Selecciona un jefe activo")
+            }
+
+            selectedBoss?.let { boss ->
+                val context = LocalContext.current
+                val imageName = pokemonImageResourceName(boss.name)
+                val imageId = remember(boss.id, imageName) {
+                    context.resources.getIdentifier(imageName, "drawable", context.packageName)
+                }
+                if (imageId != 0) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Image(
+                            painter = painterResource(imageId),
+                            contentDescription = pokemonNameSpanish(boss.name),
+                            modifier = Modifier.size(76.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
+                }
+            }
+
+            Text("Participantes necesarios", color = RoomsMuted)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                (1..10).toList().chunked(5).forEach { numbers ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        numbers.forEach { number ->
+                            FilterChip(
+                                selected = requiredParticipants == number,
+                                onClick = { requiredParticipants = number },
+                                modifier = Modifier.weight(1f),
+                                label = {
+                                    Text(
+                                        when (number) {
+                                            1 -> "👤 1"
+                                            10 -> "👥 10"
+                                            else -> number.toString()
+                                        },
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
             }
 
             Text("Clima", color = RoomsMuted)
@@ -289,7 +342,8 @@ private fun CreateRaidRoomForm(
                                 expiresAt = Timestamp(Date.from(end.atZone(zone).toInstant())),
                                 weather = weather,
                                 gymTeam = gymTeam,
-                                mode = "REMOTA"
+                                mode = "REMOTA",
+                                requiredParticipants = requiredParticipants
                             )
                         )
                     }
@@ -395,6 +449,15 @@ private fun RaidRoomCard(room: RaidRoom) {
             )
         }
     }
+}
+
+private fun pokemonImageResourceName(name: String): String {
+    val normalized = Normalizer.normalize(name, Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "")
+        .lowercase(Locale.ROOT)
+        .replace(Regex("[^a-z0-9]+"), "_")
+        .trim('_')
+    return "pokemon_$normalized"
 }
 
 private fun weatherLabel(value: String): String = when (value) {
