@@ -36,12 +36,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import android.graphics.BitmapFactory
 import com.google.firebase.Timestamp
 import com.zeajeison.raidspogo.R
 import com.zeajeison.raidspogo.data.raids.CreateRaidRoomRequest
@@ -222,17 +224,24 @@ private fun CreateRaidRoomForm(
             selectedBoss?.let { boss ->
                 val context = LocalContext.current
                 val imageName = pokemonImageResourceName(boss.name)
-                val imageId = remember(boss.id, imageName) {
-                    context.resources.getIdentifier(imageName, "drawable", context.packageName)
+                val pokemonBitmap = remember(boss.id, imageName) {
+                    runCatching {
+                        val stream = try {
+                            context.assets.open("pokemon-images/$imageName.webp")
+                        } catch (_: Exception) {
+                            context.assets.open("pokemon-images/$imageName.png")
+                        }
+                        stream.use { BitmapFactory.decodeStream(it) }
+                    }.getOrNull()
                 }
-                if (imageId != 0) {
+                if (pokemonBitmap != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Image(
-                            painter = painterResource(imageId),
+                            bitmap = pokemonBitmap.asImageBitmap(),
                             contentDescription = pokemonNameSpanish(boss.name),
                             modifier = Modifier.size(76.dp),
                             contentScale = ContentScale.Fit
