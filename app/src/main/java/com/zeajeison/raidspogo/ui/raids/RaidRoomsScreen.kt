@@ -243,7 +243,7 @@ private fun CreateRaidRoomForm(
                         Image(
                             bitmap = pokemonBitmap.asImageBitmap(),
                             contentDescription = pokemonNameSpanish(boss.name),
-                            modifier = Modifier.size(76.dp),
+                            modifier = Modifier.size(70.dp),
                             contentScale = ContentScale.Fit
                         )
                     }
