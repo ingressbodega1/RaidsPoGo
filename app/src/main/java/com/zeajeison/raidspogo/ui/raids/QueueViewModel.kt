@@ -45,11 +45,24 @@ class QueueViewModel(
     private var connectJob: Job? = null
     private var reconnectJob: Job? = null
     private var disposed = false
+    private var started = false
     private val profileRepository = TrainerProfileRepository()
     private val requestedProfileUids = mutableSetOf<String>()
 
-    init {
+    fun start() {
+        if (disposed || started) return
+        started = true
         connectSocket()
+    }
+
+    fun stop() {
+        if (!started) return
+        started = false
+        connectJob?.cancel()
+        reconnectJob?.cancel()
+        repository.disconnect(socket)
+        socket = null
+        _uiState.value = _uiState.value.copy(isConnected = false)
     }
 
     fun join(bossId: String) {
@@ -114,7 +127,7 @@ class QueueViewModel(
     }
 
     private fun connectSocket() {
-        if (disposed || connectJob?.isActive == true) return
+        if (disposed || !started || connectJob?.isActive == true) return
         connectJob = viewModelScope.launch {
             try {
                 val token = repository.firebaseToken()
@@ -180,10 +193,10 @@ class QueueViewModel(
     }
 
     private fun scheduleReconnect() {
-        if (disposed || reconnectJob?.isActive == true) return
+        if (disposed || !started || reconnectJob?.isActive == true) return
         reconnectJob = viewModelScope.launch {
             delay(5_000)
-            if (!disposed && !_uiState.value.isConnected) connectSocket()
+            if (!disposed && started && !_uiState.value.isConnected) connectSocket()
         }
     }
 
@@ -199,6 +212,7 @@ class QueueViewModel(
 
     override fun onCleared() {
         disposed = true
+        started = false
         connectJob?.cancel()
         reconnectJob?.cancel()
         repository.disconnect(socket)
