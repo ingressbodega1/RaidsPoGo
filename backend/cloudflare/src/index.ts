@@ -173,7 +173,7 @@ function validBossId(value: unknown): value is string {
     value.length > 0 &&
     value.length <= MAX_BOSS_ID_LENGTH &&
     value.trim() === value &&
-    !/[\\u0000-\\u001F\\u007F]/.test(value);
+    !/[\u0000-\u001F\u007F]/.test(value);
 }
 
 async function readBody(request: Request): Promise<Record<string, unknown>> {
