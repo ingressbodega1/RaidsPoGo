@@ -83,6 +83,41 @@ describe("Coordinador de colas Raids PoGo", () => {
     ]);
   });
 
+  it("no asigna al mismo entrenador a dos anfitriones concurrentes", async () => {
+    const trainers = Array.from({ length: 10 }, (_, index) => "parallel-trainer-" + index);
+    await Promise.all(trainers.map((uid) =>
+      post(stub, uid, { action: "join", bossId: "groudon" }),
+    ));
+
+    const hostRequests = await Promise.all([
+      post(stub, "parallel-host-1", {
+        action: "host",
+        bossId: "groudon",
+        requiredParticipants: 5,
+      }),
+      post(stub, "parallel-host-2", {
+        action: "host",
+        bossId: "groudon",
+        requiredParticipants: 5,
+      }),
+    ]);
+    expect(hostRequests.every((result) => result.statusCode === 200)).toBe(true);
+
+    const hostStatuses = await Promise.all([
+      post(stub, "parallel-host-1", { action: "myStatus" }),
+      post(stub, "parallel-host-2", { action: "myStatus" }),
+    ]);
+    const assignedUids = hostStatuses.flatMap((status) => {
+      const tickets = status.body.tickets as Array<Record<string, unknown>>;
+      const host = tickets.find((ticket) => ticket.kind === "HOST");
+      return (host?.participants as Array<{ uid: string }> | undefined)?.map((member) => member.uid) ?? [];
+    });
+
+    expect(assignedUids).toHaveLength(10);
+    expect(new Set(assignedUids).size).toBe(10);
+    expect(assignedUids.every((uid) => trainers.includes(uid))).toBe(true);
+  });
+
   it("evita duplicados y que un entrenador ocupe dos roles para el mismo jefe", async () => {
     const first = await post(stub, "same-user", { action: "join", bossId: "mewtwo" });
     const duplicate = await post(stub, "same-user", { action: "join", bossId: "mewtwo" });
