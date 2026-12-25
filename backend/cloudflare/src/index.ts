@@ -176,11 +176,31 @@ function validBossId(value: unknown): value is string {
 }
 
 async function readBody(request: Request): Promise<Record<string, unknown>> {
-  const raw = await request.text();
-  if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) {
+  const declaredLength = Number(request.headers.get("content-length") ?? 0);
+  if (declaredLength > MAX_BODY_BYTES) {
     throw new Error("La solicitud supera el tamaño permitido.");
   }
-  const value: unknown = JSON.parse(raw);
+  const reader = request.body?.getReader();
+  if (!reader) throw new Error("La solicitud no contiene datos.");
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  for (;;) {
+    const part = await reader.read();
+    if (part.done) break;
+    totalBytes += part.value.byteLength;
+    if (totalBytes > MAX_BODY_BYTES) {
+      await reader.cancel();
+      throw new Error("La solicitud supera el tamaño permitido.");
+    }
+    chunks.push(part.value);
+  }
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error("El cuerpo de la solicitud no es válido.");
   }
@@ -209,7 +229,7 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/api/queue") {
       try {
-        const body = await request.clone().json() as { action?: string };
+        const body = await readBody(request.clone());
         if (body.action === "join" || body.action === "host") {
           await validateTrainerProfile(uid, token, env.FIREBASE_PROJECT_ID);
         }
