@@ -191,11 +191,12 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(expiredTickets[0]?.status).toBe("EXPIRED");
 
     await post(stub, "new-trainer", { action: "join", bossId: "rayquaza" });
-    await post(stub, "host-new", {
+    const newHostRequest = await post(stub, "host-new", {
       action: "host",
       bossId: "rayquaza",
       requiredParticipants: 1,
     });
+    expect(newHostRequest.statusCode).toBe(200);
 
     const newHostStatus = await post(stub, "host-new", { action: "myStatus" });
     const newHostTickets = newHostStatus.body.tickets as Array<Record<string, unknown>>;
