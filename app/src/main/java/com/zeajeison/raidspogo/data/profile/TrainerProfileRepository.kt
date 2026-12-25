@@ -24,6 +24,21 @@ class TrainerProfileRepository(
         )
     }
 
+    suspend fun loadProfiles(userIds: List<String>): Map<String, TrainerProfile> {
+        val ids = userIds.distinct().filter { it.isNotBlank() }
+        val profiles = linkedMapOf<String, TrainerProfile>()
+        for (uid in ids) {
+            val snapshot = firestore.collection("trainerProfiles").document(uid).get().await()
+            if (snapshot.exists()) {
+                profiles[uid] = TrainerProfile(
+                    nickname = snapshot.getString("nickname").orEmpty(),
+                    trainerCode = snapshot.getString("trainerCode").orEmpty()
+                )
+            }
+        }
+        return profiles
+    }
+
     suspend fun saveProfile(nickname: String, trainerCode: String) {
         val uid = auth.currentUser?.uid
             ?: throw IllegalStateException("La sesión ha expirado. Inicia sesión nuevamente.")
