@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -67,6 +68,10 @@ fun RaidCatalogScreen(
 ) {
     val state by catalogViewModel.uiState.collectAsState()
     val queueState by queueViewModel.uiState.collectAsState()
+    DisposableEffect(queueViewModel) {
+        queueViewModel.start()
+        onDispose { queueViewModel.stop() }
+    }
     val catalogUpdatedAt = state.updatedAt
 
     Column(
