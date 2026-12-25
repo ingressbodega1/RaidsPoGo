@@ -187,6 +187,7 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(priorityState.find((ticket) => ticket.uid === "priority-trainer")?.status).toBe("PRIORITY");
 
     const expiredStatus = await post(stub, "expired-trainer", { action: "myStatus" });
+    expect(expiredStatus).toMatchObject({ statusCode: 200, body: { tickets: expect.any(Array) } });
     const expiredTickets = expiredStatus.body.tickets as Array<Record<string, unknown>>;
     expect(expiredTickets[0]?.status).toBe("EXPIRED");
 
