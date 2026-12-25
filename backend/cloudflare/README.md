@@ -82,13 +82,13 @@ El UID se obtendrá del token verificado, nunca de un UID enviado libremente por
 - `POST /api/queue` con `action=confirmFriendRequest`: confirmar que se envió la solicitud de amistad.
 - `POST /api/queue` con `action=invitationSent`: el anfitrión cierra la sesión con el texto de interfaz «Invitación incursión enviada».
 - `POST /api/queue` con `action=leave`: cancelar una solicitud que todavía no está asignada.
-- `GET /api/queue/ws`: WebSocket autenticado; envía contadores globales y estado privado del UID conectado, sin polling.
+- `GET /api/queue/ws`: WebSocket autenticado; envía una instantánea inicial, luego solo deltas de contadores para los Pokémon modificados y el estado privado de los UID afectados, sin polling.
 
 Los campos de identidad se obtienen del token verificado, nunca de un UID indicado por el cliente. Para altas nuevas el Worker valida el documento trainerProfiles del propio usuario en Firestore; el resultado válido se conserva en caché de memoria por cinco minutos para reducir lecturas. El Código de Entrenador y el Nickname no se copian a las colas. Los participantes asignados reciben los UID de sus compañeros y consultan los perfiles mediante las reglas existentes de Firestore.
 
 ## Validación automatizada
 
-La ejecución de GitHub Actions [#51755722765](https://github.com/zeajeison-dot/RaidsPoGo/actions/runs/51755722765) terminó correctamente: 7 pruebas de integración, comprobación TypeScript y empaquetado de prueba de Wrangler. Las pruebas cubren IDs reales con espacios, asignación FIFO, capacidad solicitada, duplicados, exclusión tras 60 segundos, prioridad tras 120 segundos y cierre de sesión.
+La ejecución de GitHub Actions [#51755722765](https://github.com/zeajeison-dot/RaidsPoGo/actions/runs/51755722765) terminó correctamente: 8 pruebas de integración, comprobación TypeScript y empaquetado de prueba de Wrangler. Las pruebas cubren IDs reales con espacios, asignación FIFO, capacidad solicitada, duplicados, exclusión tras 60 segundos, prioridad tras 120 segundos y cierre de sesión.
 
 Esta validación se ejecuta en entorno local de pruebas de Cloudflare; no significa que el Worker esté desplegado ni que se haya probado contra una cuenta Firebase/Cloudflare de producción.
 
