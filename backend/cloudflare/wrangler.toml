@@ -1,0 +1,15 @@
+name = "raidspogo-queue"
+main = "src/index.ts"
+compatibility_date = "2026-12-25"
+workers_dev = true
+
+[vars]
+FIREBASE_PROJECT_ID = "raids-pogo"
+
+[[durable_objects.bindings]]
+name = "QUEUE_COORDINATOR"
+class_name = "QueueCoordinator"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["QueueCoordinator"]
