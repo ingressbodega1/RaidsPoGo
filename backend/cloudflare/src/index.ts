@@ -234,8 +234,49 @@ export class QueueCoordinator extends DurableObject<Env> {
         ON session_members(status, confirm_deadline);
       CREATE TABLE IF NOT EXISTS daily_usage (
         day TEXT PRIMARY KEY,
-        new_tickets INTEGER NOT NULL
+        new_tickets INTEGER NOT NULL DEFAULT 0,
+        tracked_mutations INTEGER NOT NULL DEFAULT 0
       );
+      CREATE TRIGGER IF NOT EXISTS count_ticket_insert AFTER INSERT ON tickets BEGIN
+        INSERT INTO daily_usage(day,new_tickets,tracked_mutations)
+        VALUES(strftime('%Y-%m-%d','now'),0,1)
+        ON CONFLICT(day) DO UPDATE SET tracked_mutations=tracked_mutations+1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS count_ticket_update AFTER UPDATE ON tickets BEGIN
+        INSERT INTO daily_usage(day,new_tickets,tracked_mutations)
+        VALUES(strftime('%Y-%m-%d','now'),0,1)
+        ON CONFLICT(day) DO UPDATE SET tracked_mutations=tracked_mutations+1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS count_ticket_delete AFTER DELETE ON tickets BEGIN
+        INSERT INTO daily_usage(day,new_tickets,tracked_mutations)
+        VALUES(strftime('%Y-%m-%d','now'),0,1)
+        ON CONFLICT(day) DO UPDATE SET tracked_mutations=tracked_mutations+1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS count_session_insert AFTER INSERT ON raid_sessions BEGIN
+        INSERT INTO daily_usage(day,new_tickets,tracked_mutations)
+        VALUES(strftime('%Y-%m-%d','now'),0,1)
+        ON CONFLICT(day) DO UPDATE SET tracked_mutations=tracked_mutations+1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS count_session_update AFTER UPDATE ON raid_sessions BEGIN
+        INSERT INTO daily_usage(day,new_tickets,tracked_mutations)
+        VALUES(strftime('%Y-%m-%d','now'),0,1)
+        ON CONFLICT(day) DO UPDATE SET tracked_mutations=tracked_mutations+1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS count_member_insert AFTER INSERT ON session_members BEGIN
+        INSERT INTO daily_usage(day,new_tickets,tracked_mutations)
+        VALUES(strftime('%Y-%m-%d','now'),0,1)
+        ON CONFLICT(day) DO UPDATE SET tracked_mutations=tracked_mutations+1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS count_member_update AFTER UPDATE ON session_members BEGIN
+        INSERT INTO daily_usage(day,new_tickets,tracked_mutations)
+        VALUES(strftime('%Y-%m-%d','now'),0,1)
+        ON CONFLICT(day) DO UPDATE SET tracked_mutations=tracked_mutations+1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS count_member_delete AFTER DELETE ON session_members BEGIN
+        INSERT INTO daily_usage(day,new_tickets,tracked_mutations)
+        VALUES(strftime('%Y-%m-%d','now'),0,1)
+        ON CONFLICT(day) DO UPDATE SET tracked_mutations=tracked_mutations+1;
+      END;
     `);
   }
 
@@ -312,12 +353,6 @@ export class QueueCoordinator extends DurableObject<Env> {
     ).toArray()[0];
     if (otherRole) throw new Error("Ya tienes una solicitud activa para este jefe Pokémon.");
 
-    const otherRole = this.ctx.storage.sql.exec<{ id: string }>(
-      "SELECT id FROM tickets WHERE uid=? AND boss_id=? AND status IN ('WAITING','PRIORITY','ASSIGNED') LIMIT 1",
-      uid, bossId,
-    ).toArray()[0];
-    if (otherRole) throw new Error("Ya tienes una solicitud activa para este jefe Pokémon.");
-
     const now = Date.now();
     const ticketId = crypto.randomUUID();
     this.ctx.storage.transactionSync(() => {
@@ -341,6 +376,11 @@ export class QueueCoordinator extends DurableObject<Env> {
     this.enforceUserTicketLimit(uid);
     this.enforceDailyMutationBudget(true);
     this.enforceDailyTicketLimit();
+    const otherRole = this.ctx.storage.sql.exec<{ id: string }>(
+      "SELECT id FROM tickets WHERE uid=? AND boss_id=? AND status IN ('WAITING','PRIORITY','ASSIGNED') LIMIT 1",
+      uid, bossId,
+    ).toArray()[0];
+    if (otherRole) throw new Error("Ya tienes una solicitud activa para este jefe Pokémon.");
     const now = Date.now();
     const ticketId = crypto.randomUUID();
     this.ctx.storage.transactionSync(() => {
@@ -401,6 +441,7 @@ export class QueueCoordinator extends DurableObject<Env> {
     if (member.status !== "PENDING" || member.confirm_deadline <= Date.now()) {
       throw new Error("El plazo de 60 segundos terminó. Debes volver a solicitar unirte.");
     }
+    this.enforceDailyMutationBudget(false);
     this.ctx.storage.sql.exec(
       "UPDATE session_members SET status='CONFIRMED',confirmed_at=? WHERE ticket_id=? AND uid=?",
       Date.now(), ticketId, uid,
