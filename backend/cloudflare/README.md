@@ -2,7 +2,7 @@
 
 ## Estado
 
-Diseño técnico inicial en la rama backend-cloudflare. No está desplegado y todavía no está conectado a Android ni a Firebase. La rama main y la APK estable permanecen intactas.
+Implementación inicial en desarrollo en la rama backend-cloudflare. Incluye Worker TypeScript, Durable Object SQLite, verificación criptográfica de Firebase ID tokens, validación del perfil Firestore, colas FIFO, confirmaciones, alarmas, estado privado y WebSocket. Todavía no está desplegado ni conectado a Android. La rama main y la APK estable permanecen intactas.
 
 ## Arquitectura seleccionada
 
@@ -45,11 +45,11 @@ La interfaz usará «Entrenadores esperando para unirse» y «Anfitriones espera
 
 ## Cuotas oficiales consultadas (Workers Free)
 
-- Workers: 100.000 solicitudes por día y 10 ms de CPU por invocación.
-- Durable Objects: 100.000 solicitudes por día y 13.000 GB-s por día.
+- Workers Free: 100.000 solicitudes por día y 10 ms de CPU por invocación.
+- Durable Objects Free: 100.000 solicitudes por día (incluye HTTP, invocaciones de alarmas y conexiones WebSocket iniciales) y 13.000 GB-s por día.
 - Durable Objects SQLite: 5 millones de filas leídas por día, 100.000 filas escritas por día y 5 GB de almacenamiento total.
 - Cada setAlarm() cuenta como una fila escrita; las eliminaciones también cuentan como escrituras.
-- La conexión WebSocket inicial requiere una solicitud. Los mensajes WebSocket entrantes tienen una relación 20:1 para el cómputo de solicitudes facturables de Durable Objects; los mensajes salientes y los pings de protocolo no generan ese cargo.
+- La conexión WebSocket inicial requiere una solicitud. Los mensajes WebSocket entrantes se computan con relación 20:1; los mensajes salientes y pings de protocolo no generan solicitudes facturables. El protocolo del backend no necesita mensajes de sondeo del cliente.
 - Las cuotas diarias de Durable Objects se restablecen a las 00:00 UTC. Superar un límite gratuito puede impedir que los objetos se inicien hasta el siguiente restablecimiento.
 
 Las cuotas son compartidas por la cuenta Cloudflare y pueden cambiar. No se garantiza un número mensual de usuarios o solicitudes sin medir el tamaño real de los mensajes, el número de operaciones y la concurrencia.
@@ -58,7 +58,7 @@ Las cuotas son compartidas por la cuenta Cloudflare y pueden cambiar. No se gara
 
 El límite más sensible para las colas probablemente será el de 100.000 filas SQLite escritas al día, no el de 5 millones de lecturas. Cada alta, asignación, confirmación, cierre, vencimiento, cambio de prioridad y limpieza puede escribir una o varias filas. Por eso no se calculará capacidad suponiendo una escritura por acción: las pruebas contarán las filas reales que devuelve SQLite.
 
-Como presupuesto inicial de seguridad, el backend debe empezar a rechazar nuevas altas no críticas antes de consumir el 70 % del presupuesto diario estimado de escrituras. Las confirmaciones y cierres de sesiones ya asignadas deben conservar una reserva de capacidad. Este control interno es una protección adicional; no sustituye los límites reales de Cloudflare.
+El código mantiene contadores SQLite mediante triggers para contabilizar mutaciones de tickets, sesiones y participantes. Los umbrales iniciales son deliberadamente conservadores: máximo 10.000 tickets nuevos al día, pausa de nuevas altas al llegar a 12.000 mutaciones registradas, pausa de asignaciones automáticas cerca de 13.000 y límite de 19.000 mutaciones antes de rechazar otras acciones del cliente. Cada mutación de negocio también actualiza la fila de medición, y cada ticket nuevo incrementa el contador diario; por tanto, el consumo real de filas escritas es mayor que el contador de mutaciones. Se reserva margen para alarmas y vencimientos. Estos umbrales son protecciones iniciales, no una garantía matemática de que nunca se alcance el límite compartido de la cuenta; deben ajustarse con mediciones de producción.
 
 ## Autenticación
 
@@ -71,6 +71,20 @@ El Worker verificará criptográficamente los Firebase ID tokens:
 - exp, iat y auth_time válidos.
 
 El UID se obtendrá del token verificado, nunca de un UID enviado libremente por Android. Las claves públicas se almacenarán en caché según sus cabeceras de vigencia.
+
+## API implementada en esta fase
+
+- `GET /health`: estado básico del Worker, sin datos personales.
+- `GET /api/queue`: contadores públicos por jefe Pokémon; requiere Firebase ID token.
+- `POST /api/queue` con `action=join`: solicitar plaza como entrenador.
+- `POST /api/queue` con `action=host`: solicitar sala con 1–10 participantes adicionales.
+- `POST /api/queue` con `action=myStatus`: consultar solo las solicitudes y asignaciones propias.
+- `POST /api/queue` con `action=confirmFriendRequest`: confirmar que se envió la solicitud de amistad.
+- `POST /api/queue` con `action=invitationSent`: el anfitrión cierra la sesión con el texto de interfaz «Invitación incursión enviada».
+- `POST /api/queue` con `action=leave`: cancelar una solicitud que todavía no está asignada.
+- `GET /api/queue/ws`: WebSocket autenticado; envía contadores globales y estado privado del UID conectado, sin polling.
+
+Los campos de identidad se obtienen del token verificado, nunca de un UID indicado por el cliente. Para altas nuevas el Worker valida el documento trainerProfiles del propio usuario en Firestore; el resultado válido se conserva en caché de memoria por cinco minutos para reducir lecturas. El Código de Entrenador y el Nickname no se copian a las colas. Los participantes asignados reciben los UID de sus compañeros y consultan los perfiles mediante las reglas existentes de Firestore.
 
 ## Antes de activar producción
 
