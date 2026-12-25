@@ -850,10 +850,16 @@ export class QueueCoordinator extends DurableObject<Env> {
   }
 
   private broadcastSnapshot(sendCounts: boolean): void {
+    const sockets = this.ctx.getWebSockets();
+    if (sockets.length === 0) {
+      this.pendingStatusUids.clear();
+      this.pendingBossIds.clear();
+      return;
+    }
     const countUpdates = sendCounts
       ? [...this.pendingBossIds].map((bossId) => this.countForBoss(bossId))
       : [];
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of sockets) {
       try {
         const attachment = ws.deserializeAttachment() as { uid?: string; exp?: number } | null;
         if (attachment?.exp && attachment.exp <= Math.floor(Date.now() / 1000)) {
