@@ -226,6 +226,8 @@ export default {
 };
 
 export class QueueCoordinator extends DurableObject<Env> {
+  private readonly pendingStatusUids = new Set<string>();
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.ctx.storage.sql.exec(`
@@ -336,10 +338,12 @@ export class QueueCoordinator extends DurableObject<Env> {
 
     try {
       let result: unknown;
+      let countsChanged = false;
       switch (body.action) {
         case "join":
           if (!validBossId(body.bossId)) return json({ error: "Jefe Pokémon inválido." }, 400);
           result = this.join(uid, body.bossId);
+          countsChanged = true;
           break;
         case "host":
           if (!validBossId(body.bossId)) return json({ error: "Jefe Pokémon inválido." }, 400);
@@ -348,6 +352,7 @@ export class QueueCoordinator extends DurableObject<Env> {
             return json({ error: "Debes solicitar entre 1 y 10 participantes adicionales." }, 400);
           }
           result = this.host(uid, body.bossId, Number(body.requiredParticipants));
+          countsChanged = true;
           break;
         case "myStatus":
           result = this.myStatus(uid);
@@ -363,12 +368,17 @@ export class QueueCoordinator extends DurableObject<Env> {
         case "leave":
           if (typeof body.ticketId !== "string") return json({ error: "Solicitud inválida." }, 400);
           result = this.leave(uid, body.ticketId);
+          countsChanged = true;
           break;
         default:
           return json({ error: "Acción no reconocida." }, 400);
       }
-      await this.scheduleNextAlarm();
-      this.broadcastSnapshot();
+      const duplicate = typeof result === "object" && result !== null &&
+        "duplicate" in result && (result as { duplicate?: boolean }).duplicate === true;
+      if (body.action !== "myStatus" && !duplicate) {
+        await this.scheduleNextAlarm();
+        this.broadcastSnapshot(countsChanged);
+      }
       return json(result);
     } catch (error) {
       const message = error instanceof Error ? error.message : "No fue posible procesar la solicitud.";
@@ -476,6 +486,7 @@ export class QueueCoordinator extends DurableObject<Env> {
       );
       this.matchBoss(bossId, now);
     });
+    this.markStatus(uid);
     const ticket = this.ticket(ticketId);
     return { ticketId, status: ticket?.status ?? "WAITING" };
   }
@@ -525,6 +536,7 @@ export class QueueCoordinator extends DurableObject<Env> {
       if (candidates.length < host.requested_count) return;
 
       const sessionId = crypto.randomUUID();
+      this.markStatus(host.uid);
       const hostDeadline = now + HOST_DEADLINE_MS;
       this.ctx.storage.sql.exec(
         "INSERT INTO raid_sessions (id,boss_id,host_uid,host_ticket_id,requested_count,status,created_at,host_deadline) VALUES (?,?,?,?,?,'ACTIVE',?,?)",
@@ -535,6 +547,7 @@ export class QueueCoordinator extends DurableObject<Env> {
         sessionId, now, host.id,
       );
       for (const participant of candidates) {
+        this.markStatus(participant.uid);
         this.ctx.storage.sql.exec(
           "UPDATE tickets SET status='ASSIGNED',session_id=?,updated_at=? WHERE id=?",
           sessionId, now, participant.id,
@@ -562,6 +575,7 @@ export class QueueCoordinator extends DurableObject<Env> {
       "UPDATE session_members SET status='CONFIRMED',confirmed_at=? WHERE ticket_id=? AND uid=?",
       Date.now(), ticketId, uid,
     );
+    this.markStatus(uid);
     return { status: "CONFIRMED", sessionId: member.session_id };
   }
 
@@ -572,6 +586,12 @@ export class QueueCoordinator extends DurableObject<Env> {
     ).toArray()[0];
     if (!session) throw new Error("La sala no está activa, el plazo terminó o no te pertenece.");
     this.enforceDailyMutationBudget(false);
+    const participantUids = this.ctx.storage.sql.exec<{ uid: string }>(
+      "SELECT uid FROM session_members WHERE session_id=?",
+      sessionId,
+    ).toArray();
+    this.markStatus(uid);
+    for (const participant of participantUids) this.markStatus(participant.uid);
     const now = Date.now();
     this.ctx.storage.sql.exec(
       "UPDATE raid_sessions SET status='CLOSED',closed_at=? WHERE id=?",
@@ -607,6 +627,7 @@ export class QueueCoordinator extends DurableObject<Env> {
       "UPDATE tickets SET status='CANCELLED',updated_at=? WHERE id=?",
       Date.now(), ticketId,
     );
+    this.markStatus(uid);
     return { status: "CANCELLED" };
   }
 
@@ -650,6 +671,7 @@ export class QueueCoordinator extends DurableObject<Env> {
       ).toArray();
 
       for (const member of expiredMembers) {
+        this.markStatus(member.uid);
         this.ctx.storage.sql.exec(
           "UPDATE session_members SET status='EXPIRED' WHERE ticket_id=?",
           member.ticket_id,
@@ -674,11 +696,13 @@ export class QueueCoordinator extends DurableObject<Env> {
           "UPDATE tickets SET status='EXPIRED',updated_at=? WHERE id=?",
           now, session.host_ticket_id,
         );
-        const confirmed = this.ctx.storage.sql.exec<{ ticket_id: string }>(
-          "SELECT m.ticket_id FROM session_members m JOIN tickets t ON t.id=m.ticket_id WHERE m.session_id=? AND m.status='CONFIRMED' ORDER BY t.seq ASC",
+        this.markStatus(session.host_uid);
+        const confirmed = this.ctx.storage.sql.exec<{ ticket_id: string; uid: string }>(
+          "SELECT m.ticket_id,m.uid FROM session_members m JOIN tickets t ON t.id=m.ticket_id WHERE m.session_id=? AND m.status='CONFIRMED' ORDER BY t.seq ASC",
           session.id,
         ).toArray();
         for (const member of confirmed) {
+          this.markStatus(member.uid);
           this.ctx.storage.sql.exec(
             "UPDATE tickets SET status='PRIORITY',session_id=NULL,seq=?,updated_at=? WHERE id=?",
             this.nextSequence(), now, member.ticket_id,
@@ -692,7 +716,7 @@ export class QueueCoordinator extends DurableObject<Env> {
       }
     });
     await this.scheduleNextAlarm();
-    this.broadcastSnapshot();
+    this.broadcastSnapshot(true);
   }
 
   private snapshot(): { bosses: Array<{ bossId: string; trainersWaiting: number; hostsWaiting: number }> } {
@@ -711,17 +735,24 @@ export class QueueCoordinator extends DurableObject<Env> {
     return { bosses: [...map.values()] };
   }
 
-  private broadcastSnapshot(): void {
-    const payload = JSON.stringify({ type: "snapshot", data: this.snapshot() });
+  private markStatus(uid: string): void {
+    this.pendingStatusUids.add(uid);
+  }
+
+  private broadcastSnapshot(sendCounts: boolean): void {
+    const payload = sendCounts
+      ? JSON.stringify({ type: "snapshot", data: this.snapshot() })
+      : null;
     for (const ws of this.ctx.getWebSockets()) {
       try {
-        ws.send(payload);
         const attachment = ws.deserializeAttachment() as { uid?: string } | null;
-        if (attachment?.uid) {
+        if (payload) ws.send(payload);
+        if (attachment?.uid && this.pendingStatusUids.has(attachment.uid)) {
           ws.send(JSON.stringify({ type: "my_status", data: this.getUserStatus(attachment.uid) }));
         }
       } catch { /* se elimina al cerrar */ }
     }
+    this.pendingStatusUids.clear();
   }
 
   private ticket(id: string): TicketRow | undefined {
