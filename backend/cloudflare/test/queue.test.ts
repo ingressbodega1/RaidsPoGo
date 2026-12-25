@@ -159,6 +159,10 @@ describe("Coordinador de colas Raids PoGo", () => {
     });
     expect(await runDurableObjectAlarm(stub)).toBe(true);
 
+    const expiredStatus = await post(stub, "expired-trainer", { action: "myStatus" });
+    const expiredTickets = expiredStatus.body.tickets as Array<Record<string, unknown>>;
+    expect(expiredTickets[0]?.status).toBe("EXPIRED");
+
     await post(stub, "new-trainer", { action: "join", bossId: "rayquaza" });
     await post(stub, "host-new", {
       action: "host",
