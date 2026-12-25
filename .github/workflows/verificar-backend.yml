@@ -18,6 +18,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: verificar-backend-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   validar:
     name: TypeScript y empaquetado Worker
