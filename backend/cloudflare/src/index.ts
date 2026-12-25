@@ -408,7 +408,7 @@ export class QueueCoordinator extends DurableObject<Env> {
           const participants = this.ctx.storage.sql.exec<{
             ticket_id: string; uid: string; status: string; confirm_deadline: number;
           }>(
-            "SELECT ticket_id,uid,status,confirm_deadline FROM session_members WHERE session_id=? ORDER BY confirm_deadline ASC",
+            "SELECT m.ticket_id,m.uid,m.status,m.confirm_deadline FROM session_members m JOIN tickets t ON t.id=m.ticket_id WHERE m.session_id=? ORDER BY t.seq ASC",
             session.id,
           ).toArray();
           return {
@@ -567,7 +567,7 @@ export class QueueCoordinator extends DurableObject<Env> {
 
   private closeByHost(uid: string, sessionId: string): unknown {
     const session = this.ctx.storage.sql.exec<SessionRow>(
-      "SELECT * FROM raid_sessions WHERE id=? AND host_uid=? AND status='ACTIVE'",
+      "SELECT * FROM raid_sessions WHERE id=? AND host_uid=? AND status='ACTIVE' AND host_deadline>?",
       sessionId, uid,
     ).toArray()[0];
     if (!session) throw new Error("La sala no está activa o no te pertenece.");
@@ -675,7 +675,7 @@ export class QueueCoordinator extends DurableObject<Env> {
           now, session.host_ticket_id,
         );
         const confirmed = this.ctx.storage.sql.exec<{ ticket_id: string }>(
-          "SELECT ticket_id FROM session_members WHERE session_id=? AND status='CONFIRMED' ORDER BY confirm_deadline ASC, ticket_id ASC",
+          "SELECT m.ticket_id FROM session_members m JOIN tickets t ON t.id=m.ticket_id WHERE m.session_id=? AND m.status='CONFIRMED' ORDER BY t.seq ASC",
           session.id,
         ).toArray();
         for (const member of confirmed) {
