@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,9 +62,11 @@ private val RaidGreen = Color(0xFF77D6A3)
 
 @Composable
 fun RaidCatalogScreen(
-    catalogViewModel: RaidCatalogViewModel = viewModel()
+    catalogViewModel: RaidCatalogViewModel = viewModel(),
+    queueViewModel: QueueViewModel = viewModel()
 ) {
     val state by catalogViewModel.uiState.collectAsState()
+    val queueState by queueViewModel.uiState.collectAsState()
     val catalogUpdatedAt = state.updatedAt
 
     Column(
@@ -303,6 +306,211 @@ private fun RaidBossCard(boss: RaidBoss, queueViewModel: QueueViewModel, queueSt
             QueueCardControls(boss, queueViewModel, queueState)
         }
     }
+}
+
+
+
+@Composable
+private fun QueueCardControls(
+    boss: RaidBoss,
+    viewModel: QueueViewModel,
+    state: QueueUiState
+) {
+    val counts = state.countFor(boss.id)
+    val ticket = state.activeTicketFor(boss.id)
+    var showHostDialog by remember(boss.id) { mutableStateOf(false) }
+    var requestedParticipants by remember(boss.id) { mutableIntStateOf(5) }
+
+    if (showHostDialog) {
+        AlertDialog(
+            onDismissRequest = { showHostDialog = false },
+            title = { Text("Crear sala para ${pokemonNameSpanish(boss.name)}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("¿Cuántos entrenadores adicionales necesitas?")
+                    (1..10).toList().chunked(5).forEach { numbers ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            numbers.forEach { number ->
+                                FilterChip(
+                                    selected = requestedParticipants == number,
+                                    onClick = { requestedParticipants = number },
+                                    modifier = Modifier.weight(1f),
+                                    label = { Text(number.toString()) }
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showHostDialog = false
+                        viewModel.host(boss.id, requestedParticipants)
+                    },
+                    enabled = !state.isLoading
+                ) { Text("Crear sala") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHostDialog = false }) { Text("Cancelar") }
+            }
+        )
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(counts.trainersWaiting.toString(), color = RaidBlue, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("En cola", color = RaidMuted, style = MaterialTheme.typography.labelSmall)
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(counts.hostsWaiting.toString(), color = RaidGreen, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("En cola", color = RaidMuted, style = MaterialTheme.typography.labelSmall)
+        }
+    }
+
+    if (ticket == null) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = { viewModel.join(boss.id) },
+                modifier = Modifier.weight(1f),
+                enabled = !state.isLoading,
+                colors = ButtonDefaults.buttonColors(containerColor = RaidBlue),
+                shape = RoundedCornerShape(10.dp)
+            ) { Text("Unirse") }
+            Button(
+                onClick = { showHostDialog = true },
+                modifier = Modifier.weight(1f),
+                enabled = !state.isLoading,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF278B5A)),
+                shape = RoundedCornerShape(10.dp)
+            ) { Text("Crear sala") }
+        }
+    } else {
+        QueueTicketPanel(ticket, state, viewModel)
+    }
+}
+
+@Composable
+private fun QueueTicketPanel(
+    ticket: com.zeajeison.raidspogo.data.raids.QueueTicket,
+    state: QueueUiState,
+    viewModel: QueueViewModel
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF242F40)),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            when (ticket.status) {
+                "WAITING", "PRIORITY" -> {
+                    Text(
+                        if (ticket.kind == "HOST") "Esperando entrenadores para crear tu sala."
+                        else if (ticket.status == "PRIORITY") "Tienes prioridad para la próxima asignación."
+                        else "Estás en la cola de entrenadores.",
+                        color = Color.White,
+                        fontWeight = FontWeight.Medium
+                    )
+                    OutlinedButton(
+                        onClick = { viewModel.leave(ticket.ticketId) },
+                        enabled = !state.isLoading,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Cancelar solicitud") }
+                }
+                "ASSIGNED" -> {
+                    if (ticket.kind == "HOST") {
+                        Text("Tu sala fue asignada.", color = RaidGreen, fontWeight = FontWeight.Bold)
+                        ticket.hostDeadline?.let { QueueCountdown(it, "Tiempo para aceptar solicitudes") }
+                        ticket.participants.forEachIndexed { index, participant ->
+                            val profile = state.profiles[participant.uid]
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "${index + 1}. ${profile?.nickname ?: "Cargando entrenador…"}",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (profile != null) {
+                                    Text("Código: ${profile.trainerCode}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                                }
+                                Text(
+                                    when (participant.status) {
+                                        "CONFIRMED" -> "Solicitud de amistad enviada"
+                                        "EXPIRED" -> "No confirmó a tiempo"
+                                        else -> "Pendiente de confirmación"
+                                    },
+                                    color = when (participant.status) {
+                                        "CONFIRMED" -> RaidGreen
+                                        "EXPIRED" -> Color(0xFFFFA36B)
+                                        else -> RaidMuted
+                                    },
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = { ticket.sessionId?.let(viewModel::invitationSent) },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !state.isLoading && ticket.sessionId != null &&
+                                (ticket.hostDeadline ?: 0L) > System.currentTimeMillis(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF278B5A)),
+                            shape = RoundedCornerShape(10.dp)
+                        ) { Text("Invitación incursión enviada") }
+                    } else {
+                        val host = ticket.hostUid?.let { state.profiles[it] }
+                        Text("Te asignaron a una sala.", color = RaidGreen, fontWeight = FontWeight.Bold)
+                        if (host != null) {
+                            Text("Anfitrión: ${host.nickname}", color = Color.White)
+                            Text("Código de Entrenador: ${host.trainerCode}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            Text("Cargando los datos del anfitrión…", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (ticket.confirmationStatus == "PENDING") {
+                            ticket.confirmDeadline?.let { QueueCountdown(it, "Tiempo para confirmar amistad") }
+                            Button(
+                                onClick = { viewModel.confirmFriendRequest(ticket.ticketId) },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !state.isLoading &&
+                                    (ticket.confirmDeadline ?: 0L) > System.currentTimeMillis(),
+                                colors = ButtonDefaults.buttonColors(containerColor = RaidBlue),
+                                shape = RoundedCornerShape(10.dp)
+                            ) { Text("Ya envié la solicitud de amistad") }
+                        } else if (ticket.confirmationStatus == "CONFIRMED") {
+                            Text("Solicitud de amistad confirmada. Espera la invitación del anfitrión.", color = RaidGreen)
+                            ticket.hostDeadline?.let { QueueCountdown(it, "Tiempo restante del anfitrión") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueCountdown(deadline: Long, label: String) {
+    var now by remember(deadline) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(deadline) {
+        while (now < deadline) {
+            delay(1_000)
+            now = System.currentTimeMillis()
+        }
+    }
+    val seconds = ((deadline - now).coerceAtLeast(0L) + 999L) / 1_000L
+    Text(
+        "$label: ${seconds}s",
+        color = if (seconds <= 10) Color(0xFFFFA36B) else RaidMuted,
+        style = MaterialTheme.typography.bodySmall,
+        fontWeight = FontWeight.Medium
+    )
 }
 
 
