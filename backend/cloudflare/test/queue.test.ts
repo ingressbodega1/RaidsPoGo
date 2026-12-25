@@ -35,6 +35,13 @@ describe("Coordinador de colas Raids PoGo", () => {
     stub = newStub();
   });
 
+  it("acepta identificadores exactos del catálogo con espacios y Unicode", async () => {
+    const bossId = "raid:5_star:Shadow Dialga";
+    const result = await post(stub, "catalog-user", { action: "join", bossId });
+    expect(result.statusCode).toBe(200);
+    expect(result.body.status).toBe("WAITING");
+  });
+
   it("mantiene entrenadores esperando hasta completar la cantidad solicitada", async () => {
     await post(stub, "trainer-1", { action: "join", bossId: "lugia" });
     await post(stub, "trainer-2", { action: "join", bossId: "lugia" });
