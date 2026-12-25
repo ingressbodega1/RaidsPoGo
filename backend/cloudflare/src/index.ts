@@ -798,7 +798,11 @@ export class QueueCoordinator extends DurableObject<Env> {
       : null;
     for (const ws of this.ctx.getWebSockets()) {
       try {
-        const attachment = ws.deserializeAttachment() as { uid?: string } | null;
+        const attachment = ws.deserializeAttachment() as { uid?: string; exp?: number } | null;
+        if (attachment?.exp && attachment.exp <= Math.floor(Date.now() / 1000)) {
+          ws.close(1008, "La sesión de Firebase ha vencido.");
+          continue;
+        }
         if (payload) ws.send(payload);
         if (attachment?.uid && this.pendingStatusUids.has(attachment.uid)) {
           ws.send(JSON.stringify({ type: "my_status", data: this.getUserStatus(attachment.uid) }));
