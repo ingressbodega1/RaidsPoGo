@@ -4,6 +4,8 @@ import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -166,9 +168,8 @@ class QueueRepository(
         val token = firebaseToken()
         val payload = JSONObject().put("action", action)
         fields.forEach { (key, value) -> payload.put(key, value) }
-        val body = okhttp3.RequestBody.create(
-            okhttp3.MediaType.parse("application/json; charset=utf-8"),
-            payload.toString()
+        val body = payload.toString().toRequestBody(
+            "application/json; charset=utf-8".toMediaType()
         )
         val request = Request.Builder()
             .url("$BASE_URL/api/queue")
@@ -178,11 +179,11 @@ class QueueRepository(
 
         return withContext(Dispatchers.IO) {
             client.newCall(request).execute().use { response ->
-                val text = response.body()?.string().orEmpty()
+                val text = response.body.string()
                 val result = if (text.isBlank()) JSONObject() else JSONObject(text)
                 if (!response.isSuccessful) {
                     throw IOException(result.optString("error").ifBlank {
-                        "El servidor respondió HTTP ${response.code()}."
+                        "El servidor respondió HTTP ${response.code}."
                     })
                 }
                 result
