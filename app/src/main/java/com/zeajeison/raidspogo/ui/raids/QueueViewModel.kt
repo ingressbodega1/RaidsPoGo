@@ -12,7 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.WebSocket
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.asStateFlow
 
 data class QueueUiState(
     val counts: Map<String, QueueBossCount> = emptyMap(),
@@ -39,6 +39,7 @@ class QueueViewModel(
     val uiState = _uiState.asStateFlow()
 
     private var socket: WebSocket? = null
+    private var connectJob: Job? = null
     private var reconnectJob: Job? = null
     private var disposed = false
 
@@ -108,8 +109,8 @@ class QueueViewModel(
     }
 
     private fun connectSocket() {
-        if (disposed || reconnectJob?.isActive == true) return
-        reconnectJob = viewModelScope.launch {
+        if (disposed || connectJob?.isActive == true) return
+        connectJob = viewModelScope.launch {
             try {
                 val token = repository.firebaseToken()
                 socket = repository.connect(token, ::onSocketEvent)
@@ -171,6 +172,7 @@ class QueueViewModel(
 
     override fun onCleared() {
         disposed = true
+        connectJob?.cancel()
         reconnectJob?.cancel()
         repository.disconnect(socket)
         socket = null
