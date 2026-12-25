@@ -196,7 +196,7 @@ describe("Coordinador de colas Raids PoGo", () => {
       bossId: "rayquaza",
       requiredParticipants: 1,
     });
-    expect(newHostRequest.statusCode).toBe(200);
+    expect(newHostRequest).toMatchObject({ statusCode: 200, body: { ticketId: expect.any(String) } });
 
     const newHostStatus = await post(stub, "host-new", { action: "myStatus" });
     const newHostTickets = newHostStatus.body.tickets as Array<Record<string, unknown>>;
