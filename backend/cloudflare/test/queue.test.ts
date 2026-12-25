@@ -90,6 +90,43 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(conflictingHost.statusCode).toBe(409);
   });
 
+  it("expulsa al participante que no confirma dentro de 60 segundos", async () => {
+    await post(stub, "late-trainer", { action: "join", bossId: "giratina" });
+    await post(stub, "host-late", {
+      action: "host",
+      bossId: "giratina",
+      requiredParticipants: 1,
+    });
+
+    const before = await post(stub, "late-trainer", { action: "myStatus" });
+    const tickets = before.body.tickets as Array<Record<string, unknown>>;
+    const ticket = tickets.find((item) => item.kind === "TRAINER");
+    expect(ticket?.status).toBe("ASSIGNED");
+
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE session_members SET confirm_deadline=? WHERE ticket_id=?",
+        Date.now() - 1,
+        ticket?.ticketId,
+      );
+    });
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+
+    const after = await post(stub, "late-trainer", { action: "myStatus" });
+    const afterTickets = after.body.tickets as Array<Record<string, unknown>>;
+    expect(afterTickets[0]?.status).toBe("EXPIRED");
+
+    const retry = await post(stub, "late-trainer", {
+      action: "confirmFriendRequest",
+      ticketId: ticket?.ticketId,
+    });
+    expect(retry.statusCode).toBe(409);
+
+    const rejoin = await post(stub, "late-trainer", { action: "join", bossId: "giratina" });
+    expect(rejoin.body.ticketId).not.toBe(ticket?.ticketId);
+    expect(rejoin.body.status).toBe("WAITING");
+  });
+
   it("devuelve prioridad a quien confirmó si el anfitrión vence", async () => {
     await post(stub, "priority-trainer", { action: "join", bossId: "rayquaza" });
     await post(stub, "expired-trainer", { action: "join", bossId: "rayquaza" });
