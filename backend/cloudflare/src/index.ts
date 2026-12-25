@@ -47,8 +47,8 @@ const MAX_ACTIVE_TICKETS_PER_USER = 20;
 const TRAINER_CONFIRM_MS = 60_000;
 const HOST_DEADLINE_MS = 120_000;
 const MAX_DAILY_NEW_TICKETS = 10_000;
-const MAX_DAILY_TRACKED_MUTATIONS = 25_000;
-const MAX_DAILY_NEW_MUTATIONS = 15_000;
+const MAX_DAILY_TRACKED_MUTATIONS = 19_000;
+const MAX_DAILY_NEW_MUTATIONS = 12_000;
 
 let cachedKeys: { expiresAt: number; keys: FirebaseJwk[] } | null = null;
 const trainerProfileCache = new Map<string, number>();
@@ -511,7 +511,7 @@ export class QueueCoordinator extends DurableObject<Env> {
 
   private matchBoss(bossId: string, now: number): void {
     for (;;) {
-      if (this.dailyTrackedMutations() >= MAX_DAILY_TRACKED_MUTATIONS - 5_000) return;
+      if (this.dailyTrackedMutations() >= MAX_DAILY_TRACKED_MUTATIONS - 6_000) return;
       const host = this.ctx.storage.sql.exec<TicketRow>(
         "SELECT * FROM tickets WHERE boss_id = ? AND kind = 'HOST' AND status = 'WAITING' ORDER BY seq ASC LIMIT 1",
         bossId,
