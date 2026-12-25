@@ -6,9 +6,9 @@ Diseño técnico inicial en la rama backend-cloudflare. No está desplegado y to
 
 ## Arquitectura seleccionada
 
-- Firebase Authentication: identidad de los entrenadores. El cliente enviará el Firebase ID token por HTTPS.
+- Firebase Authentication: identidad de los entrenadores. El cliente enviará el Firebase ID token por HTTPS al abrir la conexión.
 - Cloudflare Worker: puerta de entrada HTTPS, validación del token y control de solicitudes.
-- Cloudflare Durable Object con SQLite: coordinador consistente de las colas, asignaciones FIFO, sesiones y vencimientos.
+- Un Cloudflare Durable Object con SQLite: coordinador de las colas por jefe Pokémon, asignaciones FIFO, sesiones y vencimientos. Se empieza con un coordinador compartido para permitir una sola conexión en la pantalla de catálogo y evitar una conexión por cada Pokémon. Las filas se separan por bossId y tienen índices. La partición en varios coordinadores solo se hará si las métricas reales demuestran que hace falta.
 - WebSocket Hibernation API: conexión persistente para actualizaciones; sin sondeo periódico de contadores.
 - Firestore: se conserva para perfiles y salas ya existentes. La integración de las salas asignadas se hará en una fase separada, sin cambiar las reglas actuales hasta probar el flujo completo.
 
@@ -31,14 +31,16 @@ La interfaz usará «Entrenadores esperando para unirse» y «Anfitriones espera
 
 ## Optimización de cuotas
 
-- Mantener una conexión WebSocket por sesión de catálogo, no una conexión por tarjeta.
+- Una conexión WebSocket por sesión de catálogo, no una conexión por tarjeta o por Pokémon.
 - Usar la API de hibernación para que conexiones inactivas no mantengan duración facturable.
 - Enviar al cliente solo contadores y cambios incrementales; no descargar la cola completa.
-- No usar polling periódico.
-- Un solo mecanismo alarm() por Durable Object: guardar los vencimientos en SQLite y programar únicamente el próximo vencimiento.
+- No usar polling periódico ni mensajes de latido de aplicación innecesarios; los pings de protocolo no generan cargo de mensajes.
+- Un solo mecanismo alarm() para el coordinador: guardar todos los vencimientos en SQLite y programar únicamente el próximo vencimiento global.
+- No reprogramar la alarma si la fecha límite más próxima no cambió.
 - Procesar asignaciones y vencimientos en transacciones SQLite.
 - No consultar Firestore en cada mensaje de cola. Los mensajes de cola se identifican por UID; el perfil visible se resuelve desde el perfil ya existente.
 - Aplicar deduplicación, límites por UID, límites de tamaño de mensajes y presupuestos internos conservadores.
+- Mantener las filas necesarias para auditoría mínima y hacer limpieza en lotes; las eliminaciones también consumen escrituras.
 - Reservar margen: no diseñar para consumir el 100 % de las cuotas gratuitas.
 
 ## Cuotas oficiales consultadas (Workers Free)
@@ -47,10 +49,16 @@ La interfaz usará «Entrenadores esperando para unirse» y «Anfitriones espera
 - Durable Objects: 100.000 solicitudes por día y 13.000 GB-s por día.
 - Durable Objects SQLite: 5 millones de filas leídas por día, 100.000 filas escritas por día y 5 GB de almacenamiento total.
 - Cada setAlarm() cuenta como una fila escrita; las eliminaciones también cuentan como escrituras.
-- Los mensajes WebSocket entrantes tienen una relación 20:1 para el cómputo de solicitudes facturables de Durable Objects; los mensajes salientes y los pings de protocolo no generan ese cargo. La conexión inicial sí requiere una solicitud.
+- La conexión WebSocket inicial requiere una solicitud. Los mensajes WebSocket entrantes tienen una relación 20:1 para el cómputo de solicitudes facturables de Durable Objects; los mensajes salientes y los pings de protocolo no generan ese cargo.
 - Las cuotas diarias de Durable Objects se restablecen a las 00:00 UTC. Superar un límite gratuito puede impedir que los objetos se inicien hasta el siguiente restablecimiento.
 
 Las cuotas son compartidas por la cuenta Cloudflare y pueden cambiar. No se garantiza un número mensual de usuarios o solicitudes sin medir el tamaño real de los mensajes, el número de operaciones y la concurrencia.
+
+## Modelo de consumo que se medirá
+
+El límite más sensible para las colas probablemente será el de 100.000 filas SQLite escritas al día, no el de 5 millones de lecturas. Cada alta, asignación, confirmación, cierre, vencimiento, cambio de prioridad y limpieza puede escribir una o varias filas. Por eso no se calculará capacidad suponiendo una escritura por acción: las pruebas contarán las filas reales que devuelve SQLite.
+
+Como presupuesto inicial de seguridad, el backend debe empezar a rechazar nuevas altas no críticas antes de consumir el 70 % del presupuesto diario estimado de escrituras. Las confirmaciones y cierres de sesiones ya asignadas deben conservar una reserva de capacidad. Este control interno es una protección adicional; no sustituye los límites reales de Cloudflare.
 
 ## Autenticación
 
@@ -72,6 +80,7 @@ El UID se obtendrá del token verificado, nunca de un UID enviado libremente por
 - Pruebas de prioridad tras el vencimiento del anfitrión.
 - Pruebas de presupuesto de CPU, filas SQLite y mensajes.
 - Reglas de Firebase revisadas para asegurar que los clientes no puedan alterar colas ni sesiones.
+- Integración controlada con la creación/cierre de salas Firestore.
 - Despliegue de prueba separado de la APK Release.
 
 ## Importante
