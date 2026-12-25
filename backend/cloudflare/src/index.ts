@@ -44,6 +44,7 @@ interface SessionRow {
 const MAX_BODY_BYTES = 4_096;
 const MAX_BOSS_ID_LENGTH = 160;
 const MAX_ACTIVE_TICKETS_PER_USER = 20;
+const MAX_WEBSOCKETS_PER_USER = 2;
 const TRAINER_CONFIRM_MS = 60_000;
 const HOST_DEADLINE_MS = 120_000;
 const MAX_DAILY_NEW_TICKETS = 10_000;
@@ -91,7 +92,7 @@ async function firebasePublicKeys(): Promise<FirebaseJwk[]> {
   return payload.keys;
 }
 
-async function verifyFirebaseToken(token: string, projectId: string): Promise<string> {
+async function verifyFirebaseToken(token: string, projectId: string): Promise<{ uid: string; exp: number }> {
   const parts = token.split(".");
   if (parts.length !== 3) throw new Error("Token de sesión inválido.");
 
@@ -122,9 +123,9 @@ async function verifyFirebaseToken(token: string, projectId: string): Promise<st
     const refreshed = await firebasePublicKeys();
     const retryKey = refreshed.find((key) => key.kid === header.kid);
     if (!retryKey) throw new Error("No se reconoce la clave de firma de Firebase.");
-    return verifySignature(token, retryKey, claims.sub);
+    return { uid: await verifySignature(token, retryKey, claims.sub), exp: claims.exp };
   }
-  return verifySignature(token, jwk, claims.sub);
+  return { uid: await verifySignature(token, jwk, claims.sub), exp: claims.exp };
 }
 
 async function verifySignature(token: string, jwk: FirebaseJwk, uid: string): Promise<string> {
@@ -219,10 +220,13 @@ export default {
     }
 
     let uid: string;
+    let tokenExpiry: number;
     const token = (() => { try { return readBearer(request); } catch { return ""; } })();
     try {
       if (!token) throw new Error("Missing token");
-      uid = await verifyFirebaseToken(token, env.FIREBASE_PROJECT_ID);
+      const identity = await verifyFirebaseToken(token, env.FIREBASE_PROJECT_ID);
+      uid = identity.uid;
+      tokenExpiry = identity.exp;
     } catch {
       return json({ error: "Autenticación requerida o sesión vencida." }, 401);
     }
@@ -243,6 +247,7 @@ export default {
     const stub = env.QUEUE_COORDINATOR.get(id);
     const headers = new Headers(request.headers);
     headers.set("x-authenticated-uid", uid);
+    headers.set("x-authenticated-exp", String(tokenExpiry));
     headers.delete("authorization");
     return stub.fetch(new Request(request, { headers }));
   },
@@ -658,11 +663,25 @@ export class QueueCoordinator extends DurableObject<Env> {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
       return json({ error: "Se requiere una conexión WebSocket." }, 426);
     }
+    const tokenExpiry = Number(request.headers.get("x-authenticated-exp") ?? 0);
+    if (!Number.isFinite(tokenExpiry) || tokenExpiry <= Math.floor(Date.now() / 1000)) {
+      return json({ error: "La sesión de Firebase ha vencido." }, 401);
+    }
+    let userConnections = 0;
+    for (const activeSocket of this.ctx.getWebSockets()) {
+      const active = activeSocket.deserializeAttachment() as { uid?: string; exp?: number } | null;
+      if (active?.uid === uid && (active.exp ?? 0) > Math.floor(Date.now() / 1000)) {
+        userConnections++;
+      }
+    }
+    if (userConnections >= MAX_WEBSOCKETS_PER_USER) {
+      return json({ error: "Ya tienes el máximo de conexiones en tiempo real." }, 429);
+    }
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ uid });
+    server.serializeAttachment({ uid, exp: tokenExpiry });
     server.send(JSON.stringify({ type: "snapshot", data: this.snapshot() }));
     server.send(JSON.stringify({ type: "my_status", data: this.getUserStatus(uid) }));
     return new Response(null, { status: 101, webSocket: client });
