@@ -355,7 +355,7 @@ export class QueueCoordinator extends DurableObject<Env> {
     if (!["/api/queue", "/api/queue/ws"].includes(url.pathname)) {
       return json({ error: "Ruta no encontrada." }, 404);
     }
-    const expiredAtRequest = this.processDueEvents(Date.now());
+    const expiredAtRequest = await this.processDueEvents(Date.now());
     if (url.pathname.endsWith("/ws")) {
       if (expiredAtRequest) {
         await this.scheduleNextAlarm();
@@ -722,7 +722,11 @@ export class QueueCoordinator extends DurableObject<Env> {
     } catch { /* conexión ya cerrada */ }
   }
 
-  private processDueEvents(now: number): boolean {
+  private async processDueEvents(now: number, force = false): Promise<boolean> {
+    if (!force) {
+      const scheduledAlarm = await this.ctx.storage.getAlarm();
+      if (scheduledAlarm === null || scheduledAlarm > now) return false;
+    }
     let changed = false;
     this.ctx.storage.transactionSync(() => {
       const expiredMembers = this.ctx.storage.sql.exec<{
@@ -731,7 +735,8 @@ export class QueueCoordinator extends DurableObject<Env> {
         "SELECT ticket_id,session_id,uid FROM session_members WHERE status='PENDING' AND confirm_deadline<=?",
         now,
       ).toArray();
-       for (const member of expiredMembers) {
+      if (expiredMembers.length > 0) changed = true;
+      for (const member of expiredMembers) {
         this.markStatus(member.uid);
         this.ctx.storage.sql.exec(
           "UPDATE session_members SET status='EXPIRED' WHERE ticket_id=?",
@@ -746,7 +751,8 @@ export class QueueCoordinator extends DurableObject<Env> {
         "SELECT * FROM raid_sessions WHERE status='ACTIVE' AND host_deadline<=?",
         now,
       ).toArray();
-       for (const session of expiredHosts) {
+      if (expiredHosts.length > 0) changed = true;
+      for (const session of expiredHosts) {
         this.ctx.storage.sql.exec(
           "UPDATE raid_sessions SET status='EXPIRED',closed_at=? WHERE id=?",
           now, session.id,
@@ -790,7 +796,7 @@ export class QueueCoordinator extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
-    const changed = this.processDueEvents(Date.now());
+    const changed = await this.processDueEvents(Date.now(), true);
     await this.scheduleNextAlarm();
     this.broadcastSnapshot(changed);
   }
