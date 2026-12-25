@@ -168,8 +168,11 @@ function readBearer(request: Request): string {
 }
 
 function validBossId(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 &&
-    value.length <= MAX_BOSS_ID_LENGTH && /^[a-zA-Z0-9_.:-]+$/.test(value);
+  return typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= MAX_BOSS_ID_LENGTH &&
+    value.trim() === value &&
+    !/[\\u0000-\\u001F\\u007F]/.test(value);
 }
 
 async function readBody(request: Request): Promise<Record<string, unknown>> {
