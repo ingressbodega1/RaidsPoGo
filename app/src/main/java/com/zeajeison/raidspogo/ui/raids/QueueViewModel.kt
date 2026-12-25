@@ -8,6 +8,8 @@ import com.zeajeison.raidspogo.data.raids.QueueRepository
 import com.zeajeison.raidspogo.data.raids.QueueSocketEvent
 import com.zeajeison.raidspogo.data.raids.QueueTicket
 import com.zeajeison.raidspogo.data.raids.QueueUserStatus
+import com.zeajeison.raidspogo.data.profile.TrainerProfile
+import com.zeajeison.raidspogo.data.profile.TrainerProfileRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -17,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 data class QueueUiState(
     val counts: Map<String, QueueBossCount> = emptyMap(),
     val tickets: List<QueueTicket> = emptyList(),
+    val profiles: Map<String, TrainerProfile> = emptyMap(),
     val isConnected: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
@@ -42,6 +45,8 @@ class QueueViewModel(
     private var connectJob: Job? = null
     private var reconnectJob: Job? = null
     private var disposed = false
+    private val profileRepository = TrainerProfileRepository()
+    private val requestedProfileUids = mutableSetOf<String>()
 
     init {
         connectSocket()
@@ -150,6 +155,28 @@ class QueueViewModel(
 
     private fun applyUserStatus(status: QueueUserStatus) {
         _uiState.value = _uiState.value.copy(tickets = status.tickets)
+        val assignedUids = status.tickets
+            .filter { it.status == "ASSIGNED" }
+            .flatMap { ticket ->
+                if (ticket.kind == "HOST") ticket.participants.map { it.uid }
+                else listOfNotNull(ticket.hostUid)
+            }
+            .distinct()
+            .filter { it !in requestedProfileUids }
+        if (assignedUids.isNotEmpty()) {
+            requestedProfileUids.addAll(assignedUids)
+            viewModelScope.launch {
+                runCatching { profileRepository.loadProfiles(assignedUids) }
+                    .onSuccess { loaded ->
+                        _uiState.value = _uiState.value.copy(
+                            profiles = _uiState.value.profiles + loaded
+                        )
+                    }
+                    .onFailure {
+                        requestedProfileUids.removeAll(assignedUids.toSet())
+                    }
+            }
+        }
     }
 
     private fun scheduleReconnect() {
