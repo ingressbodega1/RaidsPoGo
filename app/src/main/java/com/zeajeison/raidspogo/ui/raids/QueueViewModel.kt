@@ -1,0 +1,179 @@
+package com.zeajeison.raidspogo.ui.raids
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.zeajeison.raidspogo.data.raids.QueueActionResult
+import com.zeajeison.raidspogo.data.raids.QueueBossCount
+import com.zeajeison.raidspogo.data.raids.QueueRepository
+import com.zeajeison.raidspogo.data.raids.QueueSocketEvent
+import com.zeajeison.raidspogo.data.raids.QueueTicket
+import com.zeajeison.raidspogo.data.raids.QueueUserStatus
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import okhttp3.WebSocket
+import kotlinx.coroutines.isActive
+
+data class QueueUiState(
+    val counts: Map<String, QueueBossCount> = emptyMap(),
+    val tickets: List<QueueTicket> = emptyList(),
+    val isConnected: Boolean = false,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val infoMessage: String? = null
+) {
+    fun countFor(bossId: String): QueueBossCount =
+        counts[bossId] ?: QueueBossCount(bossId, 0, 0)
+
+    fun activeTicketFor(bossId: String): QueueTicket? =
+        tickets.firstOrNull {
+            it.bossId == bossId &&
+                it.status in setOf("WAITING", "PRIORITY", "ASSIGNED")
+        }
+}
+
+class QueueViewModel(
+    private val repository: QueueRepository = QueueRepository()
+) : ViewModel() {
+    private val _uiState = kotlinx.coroutines.flow.MutableStateFlow(QueueUiState())
+    val uiState = _uiState.asStateFlow()
+
+    private var socket: WebSocket? = null
+    private var reconnectJob: Job? = null
+    private var disposed = false
+
+    init {
+        connectSocket()
+    }
+
+    fun join(bossId: String) {
+        performAction("Te añadimos a la cola de entrenadores.") {
+            repository.join(bossId)
+        }
+    }
+
+    fun host(bossId: String, requiredParticipants: Int) {
+        performAction("Tu solicitud para crear sala quedó registrada.") {
+            repository.host(bossId, requiredParticipants)
+        }
+    }
+
+    fun confirmFriendRequest(ticketId: String) {
+        performAction("Confirmaste que enviaste la solicitud de amistad.") {
+            repository.confirmFriendRequest(ticketId)
+        }
+    }
+
+    fun invitationSent(sessionId: String) {
+        performAction("La sesión se cerró correctamente.") {
+            repository.invitationSent(sessionId)
+        }
+    }
+
+    fun leave(ticketId: String) {
+        performAction("Cancelaste tu solicitud.") {
+            repository.leave(ticketId)
+        }
+    }
+
+    fun clearMessages() {
+        _uiState.value = _uiState.value.copy(errorMessage = null, infoMessage = null)
+    }
+
+    private fun performAction(
+        successMessage: String,
+        action: suspend () -> QueueActionResult
+    ) {
+        if (_uiState.value.isLoading) return
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(
+                isLoading = true,
+                errorMessage = null,
+                infoMessage = null
+            )
+            try {
+                action()
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    infoMessage = successMessage
+                )
+                refreshMyStatus()
+            } catch (error: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    errorMessage = error.message ?: "No fue posible completar la operación."
+                )
+            }
+        }
+    }
+
+    private fun connectSocket() {
+        if (disposed || reconnectJob?.isActive == true) return
+        reconnectJob = viewModelScope.launch {
+            try {
+                val token = repository.firebaseToken()
+                socket = repository.connect(token, ::onSocketEvent)
+            } catch (error: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isConnected = false,
+                    errorMessage = error.message ?: "No fue posible autenticar la conexión de colas."
+                )
+                scheduleReconnect()
+            }
+        }
+    }
+
+    private fun onSocketEvent(event: QueueSocketEvent) {
+        when (event) {
+            is QueueSocketEvent.Connection -> {
+                _uiState.value = _uiState.value.copy(isConnected = event.connected)
+                if (!event.connected) scheduleReconnect()
+            }
+            is QueueSocketEvent.Snapshot -> {
+                _uiState.value = _uiState.value.copy(
+                    counts = event.counts.associateBy { it.bossId },
+                    errorMessage = null
+                )
+            }
+            is QueueSocketEvent.CountUpdate -> {
+                val updated = _uiState.value.counts.toMutableMap()
+                updated[event.count.bossId] = event.count
+                _uiState.value = _uiState.value.copy(counts = updated)
+            }
+            is QueueSocketEvent.UserStatus -> applyUserStatus(event.status)
+            is QueueSocketEvent.Failure -> {
+                _uiState.value = _uiState.value.copy(errorMessage = event.message)
+            }
+        }
+    }
+
+    private fun applyUserStatus(status: QueueUserStatus) {
+        _uiState.value = _uiState.value.copy(tickets = status.tickets)
+    }
+
+    private fun scheduleReconnect() {
+        if (disposed || reconnectJob?.isActive == true) return
+        reconnectJob = viewModelScope.launch {
+            delay(5_000)
+            if (!disposed && !_uiState.value.isConnected) connectSocket()
+        }
+    }
+
+    private suspend fun refreshMyStatus() {
+        runCatching { repository.myStatus() }
+            .onSuccess(::applyUserStatus)
+            .onFailure { error ->
+                _uiState.value = _uiState.value.copy(
+                    errorMessage = error.message ?: "No fue posible actualizar tu estado en la cola."
+                )
+            }
+    }
+
+    override fun onCleared() {
+        disposed = true
+        reconnectJob?.cancel()
+        repository.disconnect(socket)
+        socket = null
+        super.onCleared()
+    }
+}
