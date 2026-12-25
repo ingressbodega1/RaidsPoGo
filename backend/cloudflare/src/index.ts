@@ -568,9 +568,9 @@ export class QueueCoordinator extends DurableObject<Env> {
   private closeByHost(uid: string, sessionId: string): unknown {
     const session = this.ctx.storage.sql.exec<SessionRow>(
       "SELECT * FROM raid_sessions WHERE id=? AND host_uid=? AND status='ACTIVE' AND host_deadline>?",
-      sessionId, uid,
+      sessionId, uid, Date.now(),
     ).toArray()[0];
-    if (!session) throw new Error("La sala no está activa o no te pertenece.");
+    if (!session) throw new Error("La sala no está activa, el plazo terminó o no te pertenece.");
     this.enforceDailyMutationBudget(false);
     const now = Date.now();
     this.ctx.storage.sql.exec(
