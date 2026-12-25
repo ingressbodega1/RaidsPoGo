@@ -5,6 +5,10 @@ interface Env {
   FIREBASE_PROJECT_ID: string;
 }
 
+interface FirebaseJwk extends JsonWebKey {
+  kid?: string;
+}
+
 interface FirebaseClaims {
   sub: string;
   aud: string;
@@ -15,6 +19,7 @@ interface FirebaseClaims {
 }
 
 interface TicketRow {
+  [key: string]: string | number | ArrayBuffer | null;
   id: string;
   uid: string;
   boss_id: string;
@@ -26,9 +31,11 @@ interface TicketRow {
 }
 
 interface SessionRow {
+  [key: string]: string | number | ArrayBuffer | null;
   id: string;
   boss_id: string;
   host_uid: string;
+  host_ticket_id: string;
   requested_count: number;
   status: string;
   host_deadline: number;
@@ -43,7 +50,7 @@ const MAX_DAILY_NEW_TICKETS = 10_000;
 const MAX_DAILY_TRACKED_MUTATIONS = 25_000;
 const MAX_DAILY_NEW_MUTATIONS = 15_000;
 
-let cachedKeys: { expiresAt: number; keys: JsonWebKey[] } | null = null;
+let cachedKeys: { expiresAt: number; keys: FirebaseJwk[] } | null = null;
 const trainerProfileCache = new Map<string, number>();
 
 function json(data: unknown, status = 200): Response {
@@ -64,7 +71,7 @@ function decodeJsonPart<T>(value: string): T {
   return JSON.parse(new TextDecoder().decode(base64UrlToBytes(value))) as T;
 }
 
-async function firebasePublicKeys(): Promise<JsonWebKey[]> {
+async function firebasePublicKeys(): Promise<FirebaseJwk[]> {
   const now = Date.now();
   if (cachedKeys && cachedKeys.expiresAt > now) return cachedKeys.keys;
 
@@ -73,7 +80,7 @@ async function firebasePublicKeys(): Promise<JsonWebKey[]> {
     { cf: { cacheTtl: 3_600, cacheEverything: true } },
   );
   if (!response.ok) throw new Error("No fue posible consultar las claves de Firebase.");
-  const payload = (await response.json()) as { keys?: JsonWebKey[] };
+  const payload = (await response.json()) as { keys?: FirebaseJwk[] };
   if (!Array.isArray(payload.keys) || payload.keys.length === 0) {
     throw new Error("Firebase no devolvió claves públicas válidas.");
   }
@@ -120,7 +127,7 @@ async function verifyFirebaseToken(token: string, projectId: string): Promise<st
   return verifySignature(token, jwk, claims.sub);
 }
 
-async function verifySignature(token: string, jwk: JsonWebKey, uid: string): Promise<string> {
+async function verifySignature(token: string, jwk: FirebaseJwk, uid: string): Promise<string> {
   const key = await crypto.subtle.importKey(
     "jwk",
     jwk,
