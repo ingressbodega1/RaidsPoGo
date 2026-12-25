@@ -342,6 +342,9 @@ export class QueueCoordinator extends DurableObject<Env> {
           }
           result = this.host(uid, body.bossId, Number(body.requiredParticipants));
           break;
+        case "myStatus":
+          result = this.myStatus(uid);
+          break;
         case "confirmFriendRequest":
           if (typeof body.ticketId !== "string") return json({ error: "Solicitud inválida." }, 400);
           result = this.confirm(uid, body.ticketId);
@@ -365,6 +368,79 @@ export class QueueCoordinator extends DurableObject<Env> {
       const status = message.includes("límite") ? 429 : 409;
       return json({ error: message }, status);
     }
+  }
+
+  private myStatus(uid: string): unknown {
+    return this.getUserStatus(uid);
+  }
+
+  private getUserStatus(uid: string): unknown {
+    const tickets = this.ctx.storage.sql.exec<TicketRow>(
+      "SELECT * FROM tickets WHERE uid=? ORDER BY updated_at DESC LIMIT 10",
+      uid,
+    ).toArray();
+
+    return {
+      tickets: tickets.map((ticket) => {
+        if (!ticket.session_id) {
+          return {
+            ticketId: ticket.id,
+            bossId: ticket.boss_id,
+            kind: ticket.kind,
+            status: ticket.status,
+            requestedParticipants: ticket.requested_count,
+          };
+        }
+
+        if (ticket.kind === "HOST") {
+          const session = this.ctx.storage.sql.exec<SessionRow>(
+            "SELECT * FROM raid_sessions WHERE id=? AND host_uid=?",
+            ticket.session_id, uid,
+          ).toArray()[0];
+          if (!session) return { ticketId: ticket.id, bossId: ticket.boss_id, kind: ticket.kind, status: ticket.status };
+          const participants = this.ctx.storage.sql.exec<{
+            ticket_id: string; uid: string; status: string; confirm_deadline: number;
+          }>(
+            "SELECT ticket_id,uid,status,confirm_deadline FROM session_members WHERE session_id=? ORDER BY confirm_deadline ASC",
+            session.id,
+          ).toArray();
+          return {
+            ticketId: ticket.id,
+            bossId: ticket.boss_id,
+            kind: ticket.kind,
+            status: ticket.status,
+            sessionId: session.id,
+            sessionStatus: session.status,
+            hostDeadline: session.host_deadline,
+            requestedParticipants: session.requested_count,
+            participants,
+          };
+        }
+
+        const session = this.ctx.storage.sql.exec<SessionRow>(
+          "SELECT * FROM raid_sessions WHERE id=?",
+          ticket.session_id,
+        ).toArray()[0];
+        const member = this.ctx.storage.sql.exec<{
+          status: string; confirm_deadline: number;
+        }>(
+          "SELECT status,confirm_deadline FROM session_members WHERE session_id=? AND ticket_id=? AND uid=?",
+          ticket.session_id, ticket.id, uid,
+        ).toArray()[0];
+        return {
+          ticketId: ticket.id,
+          bossId: ticket.boss_id,
+          kind: ticket.kind,
+          status: ticket.status,
+          sessionId: ticket.session_id,
+          sessionStatus: session?.status ?? "UNKNOWN",
+          hostUid: session?.host_uid ?? null,
+          hostDeadline: session?.host_deadline ?? null,
+          confirmationStatus: member?.status ?? "UNKNOWN",
+          confirmDeadline: member?.confirm_deadline ?? null,
+        };
+      }),
+    };
   }
 
   private join(uid: string, bossId: string): unknown {
@@ -537,6 +613,7 @@ export class QueueCoordinator extends DurableObject<Env> {
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({ uid });
     server.send(JSON.stringify({ type: "snapshot", data: this.snapshot() }));
+    server.send(JSON.stringify({ type: "my_status", data: this.getUserStatus(uid) }));
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -630,7 +707,13 @@ export class QueueCoordinator extends DurableObject<Env> {
   private broadcastSnapshot(): void {
     const payload = JSON.stringify({ type: "snapshot", data: this.snapshot() });
     for (const ws of this.ctx.getWebSockets()) {
-      try { ws.send(payload); } catch { /* se elimina al cerrar */ }
+      try {
+        ws.send(payload);
+        const attachment = ws.deserializeAttachment() as { uid?: string } | null;
+        if (attachment?.uid) {
+          ws.send(JSON.stringify({ type: "my_status", data: this.getUserStatus(attachment.uid) }));
+        }
+      } catch { /* se elimina al cerrar */ }
     }
   }
 
