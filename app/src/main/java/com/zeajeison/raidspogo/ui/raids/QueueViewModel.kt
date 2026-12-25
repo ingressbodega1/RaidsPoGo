@@ -149,25 +149,27 @@ class QueueViewModel(
     }
 
     private fun onSocketEvent(event: QueueSocketEvent) {
-        when (event) {
-            is QueueSocketEvent.Connection -> {
-                _uiState.value = _uiState.value.copy(isConnected = event.connected)
-                if (!event.connected) scheduleReconnect()
-            }
-            is QueueSocketEvent.Snapshot -> {
-                _uiState.value = _uiState.value.copy(
-                    counts = event.counts.associateBy { it.bossId },
-                    errorMessage = null
-                )
-            }
-            is QueueSocketEvent.CountUpdate -> {
-                val updated = _uiState.value.counts.toMutableMap()
-                updated[event.count.bossId] = event.count
-                _uiState.value = _uiState.value.copy(counts = updated)
-            }
-            is QueueSocketEvent.UserStatus -> applyUserStatus(event.status)
-            is QueueSocketEvent.Failure -> {
-                _uiState.value = _uiState.value.copy(errorMessage = event.message)
+        viewModelScope.launch {
+            when (event) {
+                is QueueSocketEvent.Connection -> {
+                    _uiState.value = _uiState.value.copy(isConnected = event.connected)
+                    if (!event.connected) scheduleReconnect()
+                }
+                is QueueSocketEvent.Snapshot -> {
+                    _uiState.value = _uiState.value.copy(
+                        counts = event.counts.associateBy { it.bossId },
+                        errorMessage = null
+                    )
+                }
+                is QueueSocketEvent.CountUpdate -> {
+                    val updated = _uiState.value.counts.toMutableMap()
+                    updated[event.count.bossId] = event.count
+                    _uiState.value = _uiState.value.copy(counts = updated)
+                }
+                is QueueSocketEvent.UserStatus -> applyUserStatus(event.status)
+                is QueueSocketEvent.Failure -> {
+                    _uiState.value = _uiState.value.copy(errorMessage = event.message)
+                }
             }
         }
     }
