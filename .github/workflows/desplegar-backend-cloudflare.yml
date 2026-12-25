@@ -1,0 +1,42 @@
+name: Desplegar backend Cloudflare (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-raids-pogo-cloudflare
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Verificar y desplegar Worker
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend/cloudflare
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
+
+      - name: Instalar dependencias
+        run: npm install --no-audit --no-fund
+
+      - name: Ejecutar pruebas de integración
+        run: npm test
+
+      - name: Comprobar TypeScript
+        run: npm run typecheck
+
+      - name: Desplegar Worker y Durable Object
+        run: npx wrangler deploy
