@@ -38,7 +38,7 @@ La interfaz usará «Entrenadores esperando para unirse» y «Anfitriones espera
 - Un solo mecanismo alarm() para el coordinador: guardar todos los vencimientos en SQLite y programar únicamente el próximo vencimiento global.
 - No reprogramar la alarma si la fecha límite más próxima no cambió.
 - Procesar asignaciones y vencimientos en transacciones SQLite.
-- No consultar Firestore en cada mensaje de cola. Los mensajes de cola se identifican por UID; el perfil visible se resuelve desde el perfil ya existente.
+- No consultar Firestore en cada mensaje de cola. El Worker verificará el ID token y, cuando sea necesario, leerá el perfil mediante el token del propio usuario. El coordinador conservará en SQLite solo los datos mínimos necesarios durante la solicitud activa. El Código de Entrenador del anfitrión solo se enviará a los participantes que ya hayan sido asignados a esa sesión; nunca se incluirá en los contadores ni en difusiones generales. Se eliminará de la caché al cerrar o vencer la sesión.
 - Aplicar deduplicación, límites por UID, límites de tamaño de mensajes y presupuestos internos conservadores.
 - Mantener las filas necesarias para auditoría mínima y hacer limpieza en lotes; las eliminaciones también consumen escrituras.
 - Reservar margen: no diseñar para consumir el 100 % de las cuotas gratuitas.
