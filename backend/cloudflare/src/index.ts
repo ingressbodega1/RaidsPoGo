@@ -40,8 +40,8 @@ const MAX_ACTIVE_TICKETS_PER_USER = 20;
 const TRAINER_CONFIRM_MS = 60_000;
 const HOST_DEADLINE_MS = 120_000;
 const MAX_DAILY_NEW_TICKETS = 10_000;
-const MAX_DAILY_TRACKED_MUTATIONS = 35_000;
-const MAX_DAILY_NEW_MUTATIONS = 25_000;
+const MAX_DAILY_TRACKED_MUTATIONS = 25_000;
+const MAX_DAILY_NEW_MUTATIONS = 15_000;
 
 let cachedKeys: { expiresAt: number; keys: JsonWebKey[] } | null = null;
 
@@ -138,6 +138,17 @@ async function verifySignature(token: string, jwk: JsonWebKey, uid: string): Pro
   return uid;
 }
 
+async function validateTrainerProfile(uid: string, token: string, projectId: string): Promise<void> {
+  const path = "https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/trainerProfiles/" + encodeURIComponent(uid);
+  const response = await fetch(path, { headers: { authorization: "Bearer " + token }, cf: { cacheTtl: 0 } });
+  if (!response.ok) throw new Error("Debes completar tu perfil de entrenador antes de entrar en una cola.");
+  const document = await response.json() as { fields?: { nickname?: { stringValue?: string }; trainerCode?: { stringValue?: string } } };
+  const nickname = document.fields?.nickname?.stringValue ?? "";
+  const trainerCode = document.fields?.trainerCode?.stringValue ?? "";
+  if (nickname.trim().length < 1 || nickname.trim().length > 15 || !/^[0-9]{12}$/.test(trainerCode)) {
+    throw new Error("Completa tu Nickname y Código de Entrenador de 12 dígitos en Perfil.");
+  }
+}
 function readBearer(request: Request): string {
   const value = request.headers.get("authorization") ?? "";
   if (!value.startsWith("Bearer ")) throw new Error("Falta el token de sesión.");
@@ -173,10 +184,24 @@ export default {
     }
 
     let uid: string;
+    const token = (() => { try { return readBearer(request); } catch { return ""; } })();
     try {
-      uid = await verifyFirebaseToken(readBearer(request), env.FIREBASE_PROJECT_ID);
+      if (!token) throw new Error("Missing token");
+      uid = await verifyFirebaseToken(token, env.FIREBASE_PROJECT_ID);
     } catch {
       return json({ error: "Autenticación requerida o sesión vencida." }, 401);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/queue") {
+      try {
+        const body = await request.clone().json() as { action?: string };
+        if (body.action === "join" || body.action === "host") {
+          await validateTrainerProfile(uid, token, env.FIREBASE_PROJECT_ID);
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "No fue posible validar el perfil.";
+        return json({ error: message }, 403);
+      }
     }
 
     const id = env.QUEUE_COORDINATOR.idFromName("global-queues-v1");
@@ -559,7 +584,7 @@ export class QueueCoordinator extends DurableObject<Env> {
           now, session.host_ticket_id,
         );
         const confirmed = this.ctx.storage.sql.exec<{ ticket_id: string }>(
-          "SELECT ticket_id FROM session_members WHERE session_id=? AND status='CONFIRMED' ORDER BY ticket_id ASC",
+          "SELECT ticket_id FROM session_members WHERE session_id=? AND status='CONFIRMED' ORDER BY confirm_deadline ASC, ticket_id ASC",
           session.id,
         ).toArray();
         for (const member of confirmed) {
