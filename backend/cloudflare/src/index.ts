@@ -44,6 +44,7 @@ const MAX_DAILY_TRACKED_MUTATIONS = 25_000;
 const MAX_DAILY_NEW_MUTATIONS = 15_000;
 
 let cachedKeys: { expiresAt: number; keys: JsonWebKey[] } | null = null;
+const trainerProfileCache = new Map<string, number>();
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -139,6 +140,8 @@ async function verifySignature(token: string, jwk: JsonWebKey, uid: string): Pro
 }
 
 async function validateTrainerProfile(uid: string, token: string, projectId: string): Promise<void> {
+  const cachedUntil = trainerProfileCache.get(uid) ?? 0;
+  if (cachedUntil > Date.now()) return;
   const path = "https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/trainerProfiles/" + encodeURIComponent(uid);
   const response = await fetch(path, { headers: { authorization: "Bearer " + token }, cf: { cacheTtl: 0 } });
   if (!response.ok) throw new Error("Debes completar tu perfil de entrenador antes de entrar en una cola.");
@@ -148,6 +151,8 @@ async function validateTrainerProfile(uid: string, token: string, projectId: str
   if (nickname.trim().length < 1 || nickname.trim().length > 15 || !/^[0-9]{12}$/.test(trainerCode)) {
     throw new Error("Completa tu Nickname y Código de Entrenador de 12 dígitos en Perfil.");
   }
+  if (trainerProfileCache.size >= 500) trainerProfileCache.delete(trainerProfileCache.keys().next().value as string);
+  trainerProfileCache.set(uid, Date.now() + 5 * 60_000);
 }
 function readBearer(request: Request): string {
   const value = request.headers.get("authorization") ?? "";
@@ -657,6 +662,10 @@ export class QueueCoordinator extends DurableObject<Env> {
     if ((row?.new_tickets ?? 0) >= MAX_DAILY_NEW_TICKETS) {
       throw new Error("Se alcanzó el límite preventivo diario de nuevas solicitudes.");
     }
+  }
+
+  private incrementDailyTicketCount(): void {
+    const day = new Date().toISOString().slice(0, 10);
     this.ctx.storage.sql.exec(
       "INSERT INTO daily_usage(day,new_tickets,tracked_mutations) VALUES(?,1,0) ON CONFLICT(day) DO UPDATE SET new_tickets=new_tickets+1",
       day,
