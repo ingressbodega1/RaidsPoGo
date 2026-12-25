@@ -2,7 +2,7 @@
 
 ## Estado
 
-Implementación inicial en desarrollo en la rama backend-cloudflare. Incluye Worker TypeScript, Durable Object SQLite, verificación criptográfica de Firebase ID tokens, validación del perfil Firestore, colas FIFO, confirmaciones, alarmas, estado privado y WebSocket. Todavía no está desplegado ni conectado a Android. La rama main y la APK estable permanecen intactas.
+Backend desplegado en Cloudflare Workers el 25/12/2026: https://raidspogo-queue.zeajeison.workers.dev. El despliegue quedó validado por GitHub Actions [#51853576029](https://github.com/zeajeison-dot/RaidsPoGo/actions/runs/51853576029), incluyendo pruebas de integración, TypeScript y publicación con Wrangler. La integración Android está en revisión en el PR [#1](https://github.com/zeajeison-dot/RaidsPoGo/pull/1); todavía falta probar el flujo completo en dos dispositivos. La versión Release estable y la rama main no se han modificado.
 
 ## Arquitectura seleccionada
 
@@ -88,25 +88,17 @@ Los campos de identidad se obtienen del token verificado, nunca de un UID indica
 
 ## Validación automatizada
 
-La ejecución de GitHub Actions [#51755722765](https://github.com/zeajeison-dot/RaidsPoGo/actions/runs/51755722765) terminó correctamente con 7 pruebas de integración, comprobación TypeScript y empaquetado de prueba de Wrangler. Después se añadió una prueba de concurrencia entre dos anfitriones y se optimizó la difusión de contadores mediante deltas; esa revisión ampliada está pendiente de la siguiente ejecución de CI.
+La revisión ampliada del backend pasó las 8 pruebas de integración, la comprobación TypeScript y el empaquetado de Wrangler en GitHub Actions. El despliegue posterior se ejecutó correctamente en [#51853576029](https://github.com/zeajeison-dot/RaidsPoGo/actions/runs/51853576029), que publicó el Worker en workers.dev.
 
-Esta validación se ejecuta en entorno local de pruebas de Cloudflare; no significa que el Worker esté desplegado ni que se haya probado contra una cuenta Firebase/Cloudflare de producción.
+El despliegue correcto confirma que Wrangler publicó la versión del Worker. Todavía deben completarse pruebas funcionales autenticadas desde la app Android, incluyendo concurrencia real, reconexión WebSocket y vencimientos de 60/120 segundos.
 
-## Preparación del despliegue (todavía no ejecutado)
+## Despliegue actual
 
-El repositorio incluye el workflow manual `.github/workflows/desplegar-backend-cloudflare.yml`. No se despliega automáticamente.
+El workflow manual `.github/workflows/desplegar-backend-cloudflare.yml` ya se ejecutó correctamente. Se configuraron los secretos `CLOUDFLARE_API_TOKEN` y `CLOUDFLARE_ACCOUNT_ID` en GitHub Actions; sus valores no se guardan en el repositorio ni se comparten por chat.
 
-Cuando llegue el momento de desplegar:
+URL desplegada: <https://raidspogo-queue.zeajeison.workers.dev>.
 
-1. Crear una cuenta gratuita de Cloudflare y habilitar el subdominio `workers.dev`.
-2. Crear inicialmente el Worker `raidspogo-queue` desde el panel de Cloudflare para que el recurso exista.
-3. Crear un API Token de cuenta con rol **Workers Editor**, limitado al Worker `raidspogo-queue`. Cloudflare documenta que Wrangler necesita el Account ID y un token; los despliegues de un Worker existente pueden usar el rol Editor. <https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/>
-4. En GitHub, abrir Settings → Secrets and variables → Actions y crear:
-   - `CLOUDFLARE_API_TOKEN`: token creado en Cloudflare.
-   - `CLOUDFLARE_ACCOUNT_ID`: identificador de la cuenta.
-5. Abrir Actions → «Desplegar backend Cloudflare (manual)», seleccionar la rama `backend-cloudflare` y ejecutar el workflow.
-
-El token no se debe pegar en el código ni enviarlo por el chat. El despliegue no debe ejecutarse hasta terminar las pruebas y revisar las reglas de Firebase. El Worker usará `workers.dev`; no requiere comprar un dominio.
+El workflow continúa siendo manual. Los siguientes despliegues se harán solo cuando cambie el backend y después de revisar las pruebas.
 
 ## Antes de activar producción
 
