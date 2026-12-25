@@ -155,7 +155,6 @@ describe("Coordinador de colas Raids PoGo", () => {
         Date.now() - 1,
         session.id,
       );
-      return instance;
     });
     expect(await runDurableObjectAlarm(stub)).toBe(true);
 
