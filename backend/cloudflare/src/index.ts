@@ -1,0 +1,604 @@
+import { DurableObject } from "cloudflare:workers";
+
+interface Env {
+  QUEUE_COORDINATOR: DurableObjectNamespace<QueueCoordinator>;
+  FIREBASE_PROJECT_ID: string;
+}
+
+interface FirebaseClaims {
+  sub: string;
+  aud: string;
+  iss: string;
+  exp: number;
+  iat: number;
+  auth_time: number;
+}
+
+interface TicketRow {
+  id: string;
+  uid: string;
+  boss_id: string;
+  kind: "TRAINER" | "HOST";
+  requested_count: number;
+  status: string;
+  seq: number;
+  session_id: string | null;
+}
+
+interface SessionRow {
+  id: string;
+  boss_id: string;
+  host_uid: string;
+  requested_count: number;
+  status: string;
+  host_deadline: number;
+}
+
+const MAX_BODY_BYTES = 4_096;
+const MAX_BOSS_ID_LENGTH = 160;
+const MAX_ACTIVE_TICKETS_PER_USER = 20;
+const TRAINER_CONFIRM_MS = 60_000;
+const HOST_DEADLINE_MS = 120_000;
+const MAX_DAILY_NEW_TICKETS = 70_000;
+
+let cachedKeys: { expiresAt: number; keys: JsonWebKey[] } | null = null;
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+  });
+}
+
+function base64UrlToBytes(value: string): Uint8Array {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
+  const binary = atob(padded);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+function decodeJsonPart<T>(value: string): T {
+  return JSON.parse(new TextDecoder().decode(base64UrlToBytes(value))) as T;
+}
+
+async function firebasePublicKeys(): Promise<JsonWebKey[]> {
+  const now = Date.now();
+  if (cachedKeys && cachedKeys.expiresAt > now) return cachedKeys.keys;
+
+  const response = await fetch(
+    "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com",
+    { cf: { cacheTtl: 3_600, cacheEverything: true } },
+  );
+  if (!response.ok) throw new Error("No fue posible consultar las claves de Firebase.");
+  const payload = (await response.json()) as { keys?: JsonWebKey[] };
+  if (!Array.isArray(payload.keys) || payload.keys.length === 0) {
+    throw new Error("Firebase no devolvió claves públicas válidas.");
+  }
+
+  const cacheControl = response.headers.get("cache-control") ?? "";
+  const maxAge = Number(cacheControl.match(/max-age=(\d+)/)?.[1] ?? 3600);
+  cachedKeys = { keys: payload.keys, expiresAt: now + Math.min(maxAge, 21_600) * 1000 };
+  return payload.keys;
+}
+
+async function verifyFirebaseToken(token: string, projectId: string): Promise<string> {
+  const parts = token.split(".");
+  if (parts.length !== 3) throw new Error("Token de sesión inválido.");
+
+  const header = decodeJsonPart<{ alg?: string; kid?: string }>(parts[0]);
+  const claims = decodeJsonPart<FirebaseClaims>(parts[1]);
+  if (header.alg !== "RS256" || !header.kid) throw new Error("Firma de sesión no admitida.");
+
+  const now = Math.floor(Date.now() / 1000);
+  if (
+    claims.aud !== projectId ||
+    claims.iss !== `https://securetoken.google.com/${projectId}` ||
+    typeof claims.sub !== "string" ||
+    claims.sub.length === 0 ||
+    claims.sub.length > 128 ||
+    !Number.isFinite(claims.exp) ||
+    !Number.isFinite(claims.iat) ||
+    !Number.isFinite(claims.auth_time) ||
+    claims.exp <= now ||
+    claims.iat > now + 60 ||
+    claims.auth_time > now + 60
+  ) {
+    throw new Error("La sesión de Firebase no es válida o ha vencido.");
+  }
+
+  const jwk = (await firebasePublicKeys()).find((key) => key.kid === header.kid);
+  if (!jwk) {
+    cachedKeys = null;
+    const refreshed = await firebasePublicKeys();
+    const retryKey = refreshed.find((key) => key.kid === header.kid);
+    if (!retryKey) throw new Error("No se reconoce la clave de firma de Firebase.");
+    return verifySignature(token, retryKey, claims.sub);
+  }
+  return verifySignature(token, jwk, claims.sub);
+}
+
+async function verifySignature(token: string, jwk: JsonWebKey, uid: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "jwk",
+    jwk,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["verify"],
+  );
+  const parts = token.split(".");
+  const valid = await crypto.subtle.verify(
+    "RSASSA-PKCS1-v1_5",
+    key,
+    base64UrlToBytes(parts[2]),
+    new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
+  );
+  if (!valid) throw new Error("La firma de Firebase no coincide.");
+  return uid;
+}
+
+function readBearer(request: Request): string {
+  const value = request.headers.get("authorization") ?? "";
+  if (!value.startsWith("Bearer ")) throw new Error("Falta el token de sesión.");
+  return value.slice(7).trim();
+}
+
+function validBossId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 &&
+    value.length <= MAX_BOSS_ID_LENGTH && /^[a-zA-Z0-9_.:-]+$/.test(value);
+}
+
+async function readBody(request: Request): Promise<Record<string, unknown>> {
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) {
+    throw new Error("La solicitud supera el tamaño permitido.");
+  }
+  const value: unknown = JSON.parse(raw);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("El cuerpo de la solicitud no es válido.");
+  }
+  return value as Record<string, unknown>;
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === "/health" && request.method === "GET") {
+      return json({ ok: true, service: "raidspogo-queue", version: "0.1.0" });
+    }
+
+    if (!["/api/queue", "/api/queue/ws"].includes(url.pathname)) {
+      return json({ error: "Ruta no encontrada." }, 404);
+    }
+
+    let uid: string;
+    try {
+      uid = await verifyFirebaseToken(readBearer(request), env.FIREBASE_PROJECT_ID);
+    } catch {
+      return json({ error: "Autenticación requerida o sesión vencida." }, 401);
+    }
+
+    const id = env.QUEUE_COORDINATOR.idFromName("global-queues-v1");
+    const stub = env.QUEUE_COORDINATOR.get(id);
+    const headers = new Headers(request.headers);
+    headers.set("x-authenticated-uid", uid);
+    headers.delete("authorization");
+    return stub.fetch(new Request(url, { method: request.method, headers, body:
+      request.method === "GET" || request.method === "HEAD" ? undefined : request.body }));
+  },
+};
+
+export class QueueCoordinator extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS tickets (
+        id TEXT PRIMARY KEY,
+        uid TEXT NOT NULL,
+        boss_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(kind IN ('TRAINER','HOST')),
+        requested_count INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        session_id TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_tickets_match
+        ON tickets(boss_id, kind, status, seq);
+      CREATE INDEX IF NOT EXISTS idx_tickets_user
+        ON tickets(uid, status);
+      CREATE TABLE IF NOT EXISTS raid_sessions (
+        id TEXT PRIMARY KEY,
+        boss_id TEXT NOT NULL,
+        host_uid TEXT NOT NULL,
+        host_ticket_id TEXT NOT NULL,
+        requested_count INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        host_deadline INTEGER NOT NULL,
+        closed_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_sessions_deadline
+        ON raid_sessions(status, host_deadline);
+      CREATE TABLE IF NOT EXISTS session_members (
+        session_id TEXT NOT NULL,
+        ticket_id TEXT NOT NULL UNIQUE,
+        uid TEXT NOT NULL,
+        confirm_deadline INTEGER NOT NULL,
+        confirmed_at INTEGER,
+        status TEXT NOT NULL,
+        PRIMARY KEY(session_id, uid)
+      );
+      CREATE INDEX IF NOT EXISTS idx_members_deadline
+        ON session_members(status, confirm_deadline);
+      CREATE TABLE IF NOT EXISTS daily_usage (
+        day TEXT PRIMARY KEY,
+        new_tickets INTEGER NOT NULL
+      );
+    `);
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const uid = request.headers.get("x-authenticated-uid");
+    if (!uid) return json({ error: "No autorizado." }, 401);
+
+    const url = new URL(request.url);
+    if (url.pathname.endsWith("/ws")) return this.openWebSocket(request, uid);
+    if (request.method === "GET") return json(this.snapshot());
+
+    if (request.method !== "POST") return json({ error: "Método no permitido." }, 405);
+
+    let body: Record<string, unknown>;
+    try {
+      body = await readBody(request);
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : "Datos inválidos." }, 400);
+    }
+
+    try {
+      let result: unknown;
+      switch (body.action) {
+        case "join":
+          if (!validBossId(body.bossId)) return json({ error: "Jefe Pokémon inválido." }, 400);
+          result = this.join(uid, body.bossId);
+          break;
+        case "host":
+          if (!validBossId(body.bossId)) return json({ error: "Jefe Pokémon inválido." }, 400);
+          if (!Number.isInteger(body.requiredParticipants) ||
+              Number(body.requiredParticipants) < 1 || Number(body.requiredParticipants) > 10) {
+            return json({ error: "Debes solicitar entre 1 y 10 participantes adicionales." }, 400);
+          }
+          result = this.host(uid, body.bossId, Number(body.requiredParticipants));
+          break;
+        case "confirmFriendRequest":
+          if (typeof body.ticketId !== "string") return json({ error: "Solicitud inválida." }, 400);
+          result = this.confirm(uid, body.ticketId);
+          break;
+        case "invitationSent":
+          if (typeof body.sessionId !== "string") return json({ error: "Sala inválida." }, 400);
+          result = this.closeByHost(uid, body.sessionId);
+          break;
+        case "leave":
+          if (typeof body.ticketId !== "string") return json({ error: "Solicitud inválida." }, 400);
+          result = this.leave(uid, body.ticketId);
+          break;
+        default:
+          return json({ error: "Acción no reconocida." }, 400);
+      }
+      await this.scheduleNextAlarm();
+      this.broadcastSnapshot();
+      return json(result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "No fue posible procesar la solicitud.";
+      const status = message.includes("límite") ? 429 : 409;
+      return json({ error: message }, status);
+    }
+  }
+
+  private join(uid: string, bossId: string): unknown {
+    const existing = this.ctx.storage.sql.exec<TicketRow>(
+      "SELECT * FROM tickets WHERE uid = ? AND boss_id = ? AND kind = 'TRAINER' AND status IN ('WAITING','PRIORITY','ASSIGNED') LIMIT 1",
+      uid, bossId,
+    ).toArray()[0];
+    if (existing) return { ticketId: existing.id, status: existing.status, duplicate: true };
+
+    this.enforceUserTicketLimit(uid);
+    this.enforceDailyTicketLimit();
+    const now = Date.now();
+    const ticketId = crypto.randomUUID();
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "INSERT INTO tickets (id,uid,boss_id,kind,requested_count,status,seq,created_at,updated_at) VALUES (?,?,?,'TRAINER',0,'WAITING',?,?,?)",
+        ticketId, uid, bossId, this.nextSequence(), now, now,
+      );
+      this.matchBoss(bossId, now);
+    });
+    const ticket = this.ticket(ticketId);
+    return { ticketId, status: ticket?.status ?? "WAITING" };
+  }
+
+  private host(uid: string, bossId: string, requestedCount: number): unknown {
+    const existing = this.ctx.storage.sql.exec<TicketRow>(
+      "SELECT * FROM tickets WHERE uid = ? AND boss_id = ? AND kind = 'HOST' AND status IN ('WAITING','ASSIGNED') LIMIT 1",
+      uid, bossId,
+    ).toArray()[0];
+    if (existing) return { ticketId: existing.id, status: existing.status, duplicate: true };
+
+    this.enforceUserTicketLimit(uid);
+    this.enforceDailyTicketLimit();
+    const now = Date.now();
+    const ticketId = crypto.randomUUID();
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "INSERT INTO tickets (id,uid,boss_id,kind,requested_count,status,seq,created_at,updated_at) VALUES (?,?,?,'HOST',?,'WAITING',?,?,?)",
+        ticketId, uid, bossId, requestedCount, this.nextSequence(), now, now,
+      );
+      this.matchBoss(bossId, now);
+    });
+    const ticket = this.ticket(ticketId);
+    return { ticketId, status: ticket?.status ?? "WAITING" };
+  }
+
+  private matchBoss(bossId: string, now: number): void {
+    for (;;) {
+      const host = this.ctx.storage.sql.exec<TicketRow>(
+        "SELECT * FROM tickets WHERE boss_id = ? AND kind = 'HOST' AND status = 'WAITING' ORDER BY seq ASC LIMIT 1",
+        bossId,
+      ).toArray()[0];
+      if (!host) return;
+
+      const candidates = this.ctx.storage.sql.exec<TicketRow>(
+        "SELECT * FROM tickets WHERE boss_id = ? AND kind = 'TRAINER' AND status IN ('PRIORITY','WAITING') ORDER BY CASE status WHEN 'PRIORITY' THEN 0 ELSE 1 END, seq ASC LIMIT ?",
+        bossId, host.requested_count,
+      ).toArray();
+      if (candidates.length < host.requested_count) return;
+
+      const sessionId = crypto.randomUUID();
+      const hostDeadline = now + HOST_DEADLINE_MS;
+      this.ctx.storage.sql.exec(
+        "INSERT INTO raid_sessions (id,boss_id,host_uid,host_ticket_id,requested_count,status,created_at,host_deadline) VALUES (?,?,?,?,?,'ACTIVE',?,?)",
+        sessionId, bossId, host.uid, host.id, host.requested_count, now, hostDeadline,
+      );
+      this.ctx.storage.sql.exec(
+        "UPDATE tickets SET status='ASSIGNED',session_id=?,updated_at=? WHERE id=?",
+        sessionId, now, host.id,
+      );
+      for (const participant of candidates) {
+        this.ctx.storage.sql.exec(
+          "UPDATE tickets SET status='ASSIGNED',session_id=?,updated_at=? WHERE id=?",
+          sessionId, now, participant.id,
+        );
+        this.ctx.storage.sql.exec(
+          "INSERT INTO session_members (session_id,ticket_id,uid,confirm_deadline,status) VALUES (?,?,?,?, 'PENDING')",
+          sessionId, participant.id, participant.uid, now + TRAINER_CONFIRM_MS,
+        );
+      }
+    }
+  }
+
+  private confirm(uid: string, ticketId: string): unknown {
+    const member = this.ctx.storage.sql.exec<{ session_id: string; status: string; confirm_deadline: number }>(
+      "SELECT session_id,status,confirm_deadline FROM session_members WHERE ticket_id=? AND uid=?",
+      ticketId, uid,
+    ).toArray()[0];
+    if (!member) throw new Error("No existe una asignación activa para esta solicitud.");
+    if (member.status === "CONFIRMED") return { status: "CONFIRMED", duplicate: true };
+    if (member.status !== "PENDING" || member.confirm_deadline < Date.now()) {
+      throw new Error("El plazo de 60 segundos terminó. Debes volver a solicitar unirte.");
+    }
+    this.ctx.storage.sql.exec(
+      "UPDATE session_members SET status='CONFIRMED',confirmed_at=? WHERE ticket_id=? AND uid=?",
+      Date.now(), ticketId, uid,
+    );
+    return { status: "CONFIRMED", sessionId: member.session_id };
+  }
+
+  private closeByHost(uid: string, sessionId: string): unknown {
+    const session = this.ctx.storage.sql.exec<SessionRow>(
+      "SELECT * FROM raid_sessions WHERE id=? AND host_uid=? AND status='ACTIVE'",
+      sessionId, uid,
+    ).toArray()[0];
+    if (!session) throw new Error("La sala no está activa o no te pertenece.");
+    const now = Date.now();
+    this.ctx.storage.sql.exec(
+      "UPDATE raid_sessions SET status='CLOSED',closed_at=? WHERE id=?",
+      now, sessionId,
+    );
+    this.ctx.storage.sql.exec(
+      "UPDATE tickets SET status='CLOSED',updated_at=? WHERE id=?",
+      now, session.host_ticket_id,
+    );
+    this.ctx.storage.sql.exec(
+      "UPDATE tickets SET status='CLOSED',updated_at=? WHERE session_id=? AND kind='TRAINER' AND status='ASSIGNED'",
+      now, sessionId,
+    );
+    this.ctx.storage.sql.exec(
+      "UPDATE session_members SET status='CLOSED' WHERE session_id=?",
+      sessionId,
+    );
+    return { status: "CLOSED", sessionId };
+  }
+
+  private leave(uid: string, ticketId: string): unknown {
+    const ticket = this.ctx.storage.sql.exec<TicketRow>(
+      "SELECT * FROM tickets WHERE id=? AND uid=?",
+      ticketId, uid,
+    ).toArray()[0];
+    if (!ticket) throw new Error("No se encontró tu solicitud.");
+    if (ticket.status === "ASSIGNED") throw new Error("No puedes abandonar una asignación activa.");
+    if (!["WAITING", "PRIORITY"].includes(ticket.status)) {
+      return { status: ticket.status, duplicate: true };
+    }
+    this.ctx.storage.sql.exec(
+      "UPDATE tickets SET status='CANCELLED',updated_at=? WHERE id=?",
+      Date.now(), ticketId,
+    );
+    return { status: "CANCELLED" };
+  }
+
+  private async openWebSocket(request: Request, uid: string): Promise<Response> {
+    if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+      return json({ error: "Se requiere una conexión WebSocket." }, 426);
+    }
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ uid });
+    server.send(JSON.stringify({ type: "snapshot", data: this.snapshot() }));
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (typeof message !== "string" || message.length > 1_024) {
+      ws.close(1009, "Mensaje demasiado grande");
+      return;
+    }
+    try {
+      const parsed = JSON.parse(message) as { type?: string };
+      if (parsed.type === "snapshot") {
+        ws.send(JSON.stringify({ type: "snapshot", data: this.snapshot() }));
+      }
+    } catch {
+      ws.send(JSON.stringify({ type: "error", message: "Mensaje no válido." }));
+    }
+  }
+
+  async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    try {
+      if (code >= 1000 && code < 5000 && ![1004, 1005, 1006, 1015].includes(code)) {
+        ws.close(code, reason);
+      } else {
+        ws.close();
+      }
+    } catch { /* conexión ya cerrada */ }
+  }
+
+  async alarm(): Promise<void> {
+    const now = Date.now();
+    this.ctx.storage.transactionSync(() => {
+      const expiredMembers = this.ctx.storage.sql.exec<{
+        ticket_id: string; session_id: string; uid: string;
+      }>(
+        "SELECT ticket_id,session_id,uid FROM session_members WHERE status='PENDING' AND confirm_deadline<=?",
+        now,
+      ).toArray();
+
+      for (const member of expiredMembers) {
+        this.ctx.storage.sql.exec(
+          "UPDATE session_members SET status='EXPIRED' WHERE ticket_id=?",
+          member.ticket_id,
+        );
+        this.ctx.storage.sql.exec(
+          "UPDATE tickets SET status='EXPIRED',updated_at=? WHERE id=? AND status='ASSIGNED'",
+          now, member.ticket_id,
+        );
+      }
+
+      const expiredHosts = this.ctx.storage.sql.exec<SessionRow>(
+        "SELECT * FROM raid_sessions WHERE status='ACTIVE' AND host_deadline<=?",
+        now,
+      ).toArray();
+
+      for (const session of expiredHosts) {
+        this.ctx.storage.sql.exec(
+          "UPDATE raid_sessions SET status='EXPIRED',closed_at=? WHERE id=?",
+          now, session.id,
+        );
+        this.ctx.storage.sql.exec(
+          "UPDATE tickets SET status='EXPIRED',updated_at=? WHERE id=?",
+          now, session.host_ticket_id,
+        );
+        const confirmed = this.ctx.storage.sql.exec<{ ticket_id: string }>(
+          "SELECT ticket_id FROM session_members WHERE session_id=? AND status='CONFIRMED'",
+          session.id,
+        ).toArray();
+        for (const member of confirmed) {
+          this.ctx.storage.sql.exec(
+            "UPDATE tickets SET status='PRIORITY',session_id=NULL,seq=?,updated_at=? WHERE id=?",
+            this.nextSequence(), now, member.ticket_id,
+          );
+        }
+        this.ctx.storage.sql.exec(
+          "UPDATE session_members SET status='EXPIRED' WHERE session_id=? AND status IN ('PENDING','CONFIRMED')",
+          session.id,
+        );
+        this.matchBoss(session.boss_id, now);
+      }
+    });
+    await this.scheduleNextAlarm();
+    this.broadcastSnapshot();
+  }
+
+  private snapshot(): { bosses: Array<{ bossId: string; trainersWaiting: number; hostsWaiting: number }> } {
+    const rows = this.ctx.storage.sql.exec<{
+      boss_id: string; kind: string; count: number;
+    }>(
+      "SELECT boss_id,kind,COUNT(*) AS count FROM tickets WHERE status IN ('WAITING','PRIORITY') GROUP BY boss_id,kind",
+    ).toArray();
+    const map = new Map<string, { bossId: string; trainersWaiting: number; hostsWaiting: number }>();
+    for (const row of rows) {
+      const item = map.get(row.boss_id) ?? { bossId: row.boss_id, trainersWaiting: 0, hostsWaiting: 0 };
+      if (row.kind === "TRAINER") item.trainersWaiting = row.count;
+      if (row.kind === "HOST") item.hostsWaiting = row.count;
+      map.set(row.boss_id, item);
+    }
+    return { bosses: [...map.values()] };
+  }
+
+  private broadcastSnapshot(): void {
+    const payload = JSON.stringify({ type: "snapshot", data: this.snapshot() });
+    for (const ws of this.ctx.getWebSockets()) {
+      try { ws.send(payload); } catch { /* se elimina al cerrar */ }
+    }
+  }
+
+  private ticket(id: string): TicketRow | undefined {
+    return this.ctx.storage.sql.exec<TicketRow>("SELECT * FROM tickets WHERE id=?", id).toArray()[0];
+  }
+
+  private nextSequence(): number {
+    const row = this.ctx.storage.sql.exec<{ value: number }>(
+      "SELECT COALESCE(MAX(seq),0)+1 AS value FROM tickets",
+    ).one();
+    return row.value;
+  }
+
+  private enforceUserTicketLimit(uid: string): void {
+    const row = this.ctx.storage.sql.exec<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM tickets WHERE uid=? AND status IN ('WAITING','PRIORITY','ASSIGNED')",
+      uid,
+    ).one();
+    if (row.count >= MAX_ACTIVE_TICKETS_PER_USER) {
+      throw new Error("Has alcanzado el límite de solicitudes activas.");
+    }
+  }
+
+  private enforceDailyTicketLimit(): void {
+    const day = new Date().toISOString().slice(0, 10);
+    const row = this.ctx.storage.sql.exec<{ new_tickets: number }>(
+      "SELECT new_tickets FROM daily_usage WHERE day=?",
+      day,
+    ).toArray()[0];
+    if ((row?.new_tickets ?? 0) >= MAX_DAILY_NEW_TICKETS) {
+      throw new Error("Se alcanzó el límite preventivo diario de nuevas solicitudes.");
+    }
+    this.ctx.storage.sql.exec(
+      "INSERT INTO daily_usage(day,new_tickets) VALUES(?,1) ON CONFLICT(day) DO UPDATE SET new_tickets=new_tickets+1",
+      day,
+    );
+  }
+
+  private async scheduleNextAlarm(): Promise<void> {
+    const row = this.ctx.storage.sql.exec<{ next_at: number | null }>(
+      "SELECT MIN(value) AS next_at FROM (SELECT MIN(confirm_deadline) AS value FROM session_members WHERE status='PENDING' UNION ALL SELECT MIN(host_deadline) AS value FROM raid_sessions WHERE status='ACTIVE')",
+    ).one();
+    const nextAt = row.next_at;
+    const current = await this.ctx.storage.getAlarm();
+    if (nextAt === null) {
+      if (current !== null) await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    if (current === null || current !== nextAt) await this.ctx.storage.setAlarm(nextAt);
+  }
+}
