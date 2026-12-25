@@ -297,7 +297,14 @@ fun loadPokemonImage(context: android.content.Context, boss: RaidBoss): Bitmap? 
         .trim('_')
 
     val slugs = linkedSetOf<String>()
-    val full = slug(boss.name)
+    val rawNameSlug = slug(boss.name)
+    // Leak Duck nombra algunos jefes oscuros como "Shadow Dialga".
+    // El nombre del archivo usa el nombre base y el sufijo "_shadow".
+    val full = if (boss.isShadow) {
+        rawNameSlug.removePrefix("shadow_").removeSuffix("_shadow")
+    } else {
+        rawNameSlug
+    }
     if (full.isNotBlank()) slugs += full
 
     // Admite nombres que comienzan por la forma, además de los que la incluyen al final.
