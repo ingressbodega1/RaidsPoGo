@@ -611,7 +611,7 @@ export class QueueCoordinator extends DurableObject<Env> {
   private confirm(uid: string, ticketId: string): unknown {
     const member = this.ctx.storage.sql.exec<{ session_id: string; status: string; confirm_deadline: number }>(
       "SELECT m.session_id,m.status,m.confirm_deadline FROM session_members m JOIN raid_sessions s ON s.id=m.session_id WHERE m.ticket_id=? AND m.uid=? AND s.status='ACTIVE' AND s.host_deadline>?",
-      ticketId, uid,
+      ticketId, uid, Date.now(),
     ).toArray()[0];
     if (!member) throw new Error("No existe una asignación activa para esta solicitud.");
     if (member.status === "CONFIRMED") return { status: "CONFIRMED", duplicate: true };
