@@ -39,7 +39,9 @@ const MAX_BOSS_ID_LENGTH = 160;
 const MAX_ACTIVE_TICKETS_PER_USER = 20;
 const TRAINER_CONFIRM_MS = 60_000;
 const HOST_DEADLINE_MS = 120_000;
-const MAX_DAILY_NEW_TICKETS = 70_000;
+const MAX_DAILY_NEW_TICKETS = 10_000;
+const MAX_DAILY_TRACKED_MUTATIONS = 35_000;
+const MAX_DAILY_NEW_MUTATIONS = 25_000;
 
 let cachedKeys: { expiresAt: number; keys: JsonWebKey[] } | null = null;
 
@@ -100,8 +102,8 @@ async function verifyFirebaseToken(token: string, projectId: string): Promise<st
     !Number.isFinite(claims.iat) ||
     !Number.isFinite(claims.auth_time) ||
     claims.exp <= now ||
-    claims.iat > now + 60 ||
-    claims.auth_time > now + 60
+    claims.iat > now ||
+    claims.auth_time > now
   ) {
     throw new Error("La sesión de Firebase no es válida o ha vencido.");
   }
@@ -182,8 +184,7 @@ export default {
     const headers = new Headers(request.headers);
     headers.set("x-authenticated-uid", uid);
     headers.delete("authorization");
-    return stub.fetch(new Request(url, { method: request.method, headers, body:
-      request.method === "GET" || request.method === "HEAD" ? undefined : request.body }));
+    return stub.fetch(new Request(request, { headers }));
   },
 };
 
@@ -303,7 +304,20 @@ export class QueueCoordinator extends DurableObject<Env> {
     if (existing) return { ticketId: existing.id, status: existing.status, duplicate: true };
 
     this.enforceUserTicketLimit(uid);
+    this.enforceDailyMutationBudget(true);
     this.enforceDailyTicketLimit();
+    const otherRole = this.ctx.storage.sql.exec<{ id: string }>(
+      "SELECT id FROM tickets WHERE uid=? AND boss_id=? AND status IN ('WAITING','PRIORITY','ASSIGNED') LIMIT 1",
+      uid, bossId,
+    ).toArray()[0];
+    if (otherRole) throw new Error("Ya tienes una solicitud activa para este jefe Pokémon.");
+
+    const otherRole = this.ctx.storage.sql.exec<{ id: string }>(
+      "SELECT id FROM tickets WHERE uid=? AND boss_id=? AND status IN ('WAITING','PRIORITY','ASSIGNED') LIMIT 1",
+      uid, bossId,
+    ).toArray()[0];
+    if (otherRole) throw new Error("Ya tienes una solicitud activa para este jefe Pokémon.");
+
     const now = Date.now();
     const ticketId = crypto.randomUUID();
     this.ctx.storage.transactionSync(() => {
@@ -325,6 +339,7 @@ export class QueueCoordinator extends DurableObject<Env> {
     if (existing) return { ticketId: existing.id, status: existing.status, duplicate: true };
 
     this.enforceUserTicketLimit(uid);
+    this.enforceDailyMutationBudget(true);
     this.enforceDailyTicketLimit();
     const now = Date.now();
     const ticketId = crypto.randomUUID();
@@ -378,12 +393,12 @@ export class QueueCoordinator extends DurableObject<Env> {
 
   private confirm(uid: string, ticketId: string): unknown {
     const member = this.ctx.storage.sql.exec<{ session_id: string; status: string; confirm_deadline: number }>(
-      "SELECT session_id,status,confirm_deadline FROM session_members WHERE ticket_id=? AND uid=?",
+      "SELECT m.session_id,m.status,m.confirm_deadline FROM session_members m JOIN raid_sessions s ON s.id=m.session_id WHERE m.ticket_id=? AND m.uid=? AND s.status='ACTIVE' AND s.host_deadline>?",
       ticketId, uid,
     ).toArray()[0];
     if (!member) throw new Error("No existe una asignación activa para esta solicitud.");
     if (member.status === "CONFIRMED") return { status: "CONFIRMED", duplicate: true };
-    if (member.status !== "PENDING" || member.confirm_deadline < Date.now()) {
+    if (member.status !== "PENDING" || member.confirm_deadline <= Date.now()) {
       throw new Error("El plazo de 60 segundos terminó. Debes volver a solicitar unirte.");
     }
     this.ctx.storage.sql.exec(
@@ -399,6 +414,7 @@ export class QueueCoordinator extends DurableObject<Env> {
       sessionId, uid,
     ).toArray()[0];
     if (!session) throw new Error("La sala no está activa o no te pertenece.");
+    this.enforceDailyMutationBudget(false);
     const now = Date.now();
     this.ctx.storage.sql.exec(
       "UPDATE raid_sessions SET status='CLOSED',closed_at=? WHERE id=?",
@@ -429,6 +445,7 @@ export class QueueCoordinator extends DurableObject<Env> {
     if (!["WAITING", "PRIORITY"].includes(ticket.status)) {
       return { status: ticket.status, duplicate: true };
     }
+    this.enforceDailyMutationBudget(false);
     this.ctx.storage.sql.exec(
       "UPDATE tickets SET status='CANCELLED',updated_at=? WHERE id=?",
       Date.now(), ticketId,
@@ -449,19 +466,9 @@ export class QueueCoordinator extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
-    if (typeof message !== "string" || message.length > 1_024) {
-      ws.close(1009, "Mensaje demasiado grande");
-      return;
-    }
-    try {
-      const parsed = JSON.parse(message) as { type?: string };
-      if (parsed.type === "snapshot") {
-        ws.send(JSON.stringify({ type: "snapshot", data: this.snapshot() }));
-      }
-    } catch {
-      ws.send(JSON.stringify({ type: "error", message: "Mensaje no válido." }));
-    }
+  async webSocketMessage(ws: WebSocket, _message: string | ArrayBuffer): Promise<void> {
+    // El servidor envía los cambios automáticamente; no se admiten mensajes de sondeo.
+    ws.close(1008, "No se admiten mensajes de cliente en esta conexión.");
   }
 
   async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
@@ -510,7 +517,7 @@ export class QueueCoordinator extends DurableObject<Env> {
           now, session.host_ticket_id,
         );
         const confirmed = this.ctx.storage.sql.exec<{ ticket_id: string }>(
-          "SELECT ticket_id FROM session_members WHERE session_id=? AND status='CONFIRMED'",
+          "SELECT ticket_id FROM session_members WHERE session_id=? AND status='CONFIRMED' ORDER BY ticket_id ASC",
           session.id,
         ).toArray();
         for (const member of confirmed) {
@@ -584,9 +591,21 @@ export class QueueCoordinator extends DurableObject<Env> {
       throw new Error("Se alcanzó el límite preventivo diario de nuevas solicitudes.");
     }
     this.ctx.storage.sql.exec(
-      "INSERT INTO daily_usage(day,new_tickets) VALUES(?,1) ON CONFLICT(day) DO UPDATE SET new_tickets=new_tickets+1",
+      "INSERT INTO daily_usage(day,new_tickets,tracked_mutations) VALUES(?,1,0) ON CONFLICT(day) DO UPDATE SET new_tickets=new_tickets+1",
       day,
     );
+  }
+
+  private enforceDailyMutationBudget(isNewTicket: boolean): void {
+    const day = new Date().toISOString().slice(0, 10);
+    const row = this.ctx.storage.sql.exec<{ tracked_mutations: number }>(
+      "SELECT tracked_mutations FROM daily_usage WHERE day=?",
+      day,
+    ).toArray()[0];
+    const limit = isNewTicket ? MAX_DAILY_NEW_MUTATIONS : MAX_DAILY_TRACKED_MUTATIONS;
+    if ((row?.tracked_mutations ?? 0) >= limit) {
+      throw new Error("Se alcanzó el límite preventivo diario de operaciones. Inténtalo después del reinicio de cuota.");
+    }
   }
 
   private async scheduleNextAlarm(): Promise<void> {
