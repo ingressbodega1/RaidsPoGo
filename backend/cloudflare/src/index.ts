@@ -352,8 +352,24 @@ export class QueueCoordinator extends DurableObject<Env> {
     if (!uid) return json({ error: "No autorizado." }, 401);
 
     const url = new URL(request.url);
-    if (url.pathname.endsWith("/ws")) return this.openWebSocket(request, uid);
-    if (request.method === "GET") return json(this.snapshot());
+    if (!["/api/queue", "/api/queue/ws"].includes(url.pathname)) {
+      return json({ error: "Ruta no encontrada." }, 404);
+    }
+    const expiredAtRequest = this.processDueEvents(Date.now());
+    if (url.pathname.endsWith("/ws")) {
+      if (expiredAtRequest) {
+        await this.scheduleNextAlarm();
+        this.broadcastSnapshot(true);
+      }
+      return this.openWebSocket(request, uid);
+    }
+    if (request.method === "GET") {
+      if (expiredAtRequest) {
+        await this.scheduleNextAlarm();
+        this.broadcastSnapshot(true);
+      }
+      return json(this.snapshot());
+    }
 
     if (request.method !== "POST") return json({ error: "Método no permitido." }, 405);
 
@@ -403,12 +419,16 @@ export class QueueCoordinator extends DurableObject<Env> {
       }
       const duplicate = typeof result === "object" && result !== null &&
         "duplicate" in result && (result as { duplicate?: boolean }).duplicate === true;
-      if (body.action !== "myStatus" && !duplicate) {
+      if ((body.action !== "myStatus" && !duplicate) || expiredAtRequest) {
         await this.scheduleNextAlarm();
-        this.broadcastSnapshot(countsChanged);
+        this.broadcastSnapshot(countsChanged || expiredAtRequest);
       }
       return json(result);
     } catch (error) {
+      if (expiredAtRequest) {
+        await this.scheduleNextAlarm();
+        this.broadcastSnapshot(true);
+      }
       const message = error instanceof Error ? error.message : "No fue posible procesar la solicitud.";
       const status = message.includes("límite") ? 429 : 409;
       return json({ error: message }, status);
@@ -702,8 +722,8 @@ export class QueueCoordinator extends DurableObject<Env> {
     } catch { /* conexión ya cerrada */ }
   }
 
-  async alarm(): Promise<void> {
-    const now = Date.now();
+  private processDueEvents(now: number): boolean {
+    let changed = false;
     this.ctx.storage.transactionSync(() => {
       const expiredMembers = this.ctx.storage.sql.exec<{
         ticket_id: string; session_id: string; uid: string;
@@ -711,8 +731,7 @@ export class QueueCoordinator extends DurableObject<Env> {
         "SELECT ticket_id,session_id,uid FROM session_members WHERE status='PENDING' AND confirm_deadline<=?",
         now,
       ).toArray();
-
-      for (const member of expiredMembers) {
+       for (const member of expiredMembers) {
         this.markStatus(member.uid);
         this.ctx.storage.sql.exec(
           "UPDATE session_members SET status='EXPIRED' WHERE ticket_id=?",
@@ -723,13 +742,11 @@ export class QueueCoordinator extends DurableObject<Env> {
           now, member.ticket_id,
         );
       }
-
-      const expiredHosts = this.ctx.storage.sql.exec<SessionRow>(
+       const expiredHosts = this.ctx.storage.sql.exec<SessionRow>(
         "SELECT * FROM raid_sessions WHERE status='ACTIVE' AND host_deadline<=?",
         now,
       ).toArray();
-
-      for (const session of expiredHosts) {
+       for (const session of expiredHosts) {
         this.ctx.storage.sql.exec(
           "UPDATE raid_sessions SET status='EXPIRED',closed_at=? WHERE id=?",
           now, session.id,
@@ -767,9 +784,15 @@ export class QueueCoordinator extends DurableObject<Env> {
         );
         this.matchBoss(session.boss_id, now);
       }
+
     });
+    return changed;
+  }
+
+  async alarm(): Promise<void> {
+    const changed = this.processDueEvents(Date.now());
     await this.scheduleNextAlarm();
-    this.broadcastSnapshot(true);
+    this.broadcastSnapshot(changed);
   }
 
   private snapshot(): { bosses: Array<{ bossId: string; trainersWaiting: number; hostsWaiting: number }> } {
