@@ -92,6 +92,22 @@ La ejecución de GitHub Actions [#51755722765](https://github.com/zeajeison-dot/
 
 Esta validación se ejecuta en entorno local de pruebas de Cloudflare; no significa que el Worker esté desplegado ni que se haya probado contra una cuenta Firebase/Cloudflare de producción.
 
+## Preparación del despliegue (todavía no ejecutado)
+
+El repositorio incluye el workflow manual `.github/workflows/desplegar-backend-cloudflare.yml`. No se despliega automáticamente.
+
+Cuando llegue el momento de desplegar:
+
+1. Crear una cuenta gratuita de Cloudflare y habilitar el subdominio `workers.dev`.
+2. Crear inicialmente el Worker `raidspogo-queue` desde el panel de Cloudflare para que el recurso exista.
+3. Crear un API Token de cuenta con rol **Workers Editor**, limitado al Worker `raidspogo-queue`. Cloudflare documenta que Wrangler necesita el Account ID y un token; los despliegues de un Worker existente pueden usar el rol Editor. <https://developers.cloudflare.com/workers/ci-cd/external-cicd/github-actions/>
+4. En GitHub, abrir Settings → Secrets and variables → Actions y crear:
+   - `CLOUDFLARE_API_TOKEN`: token creado en Cloudflare.
+   - `CLOUDFLARE_ACCOUNT_ID`: identificador de la cuenta.
+5. Abrir Actions → «Desplegar backend Cloudflare (manual)», seleccionar la rama `backend-cloudflare` y ejecutar el workflow.
+
+El token no se debe pegar en el código ni enviarlo por el chat. El despliegue no debe ejecutarse hasta terminar las pruebas y revisar las reglas de Firebase. El Worker usará `workers.dev`; no requiere comprar un dominio.
+
 ## Antes de activar producción
 
 - Pruebas de concurrencia con varios anfitriones y participantes.
