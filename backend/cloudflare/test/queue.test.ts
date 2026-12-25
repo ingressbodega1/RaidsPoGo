@@ -148,11 +148,23 @@ describe("Coordinador de colas Raids PoGo", () => {
     const participantTicket = participantTickets.find((ticket) => ticket.kind === "TRAINER");
     expect(participantTicket?.status).toBe("ASSIGNED");
 
+    const beforeConfirmation = await runInDurableObject(stub, (_instance, state) => {
+      return state.storage.sql.exec<{
+        session_status: string; host_deadline: number; member_status: string; confirm_deadline: number;
+      }>(
+        "SELECT s.status AS session_status,s.host_deadline,m.status AS member_status,m.confirm_deadline FROM session_members m JOIN raid_sessions s ON s.id=m.session_id WHERE m.ticket_id=?",
+        participantTicket?.ticketId,
+      ).toArray();
+    });
+    expect(beforeConfirmation[0]?.session_status).toBe("ACTIVE");
+    expect(beforeConfirmation[0]?.host_deadline).toBeGreaterThan(Date.now());
+    expect(beforeConfirmation[0]?.member_status).toBe("PENDING");
+    expect(beforeConfirmation[0]?.confirm_deadline).toBeGreaterThan(Date.now());
     const confirmation = await post(stub, "priority-trainer", {
       action: "confirmFriendRequest",
       ticketId: participantTicket?.ticketId,
     });
-    expect(confirmation.statusCode).toBe(200);
+    expect(confirmation).toMatchObject({ statusCode: 200, body: { status: 'CONFIRMED' } });
     expect(confirmation.body.status).toBe("CONFIRMED");
 
     await runInDurableObject(stub, (instance, state) => {
