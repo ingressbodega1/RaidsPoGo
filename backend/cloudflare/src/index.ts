@@ -539,8 +539,6 @@ export class QueueCoordinator extends DurableObject<Env> {
     });
     this.markStatus(uid);
     this.markBoss(bossId);
-    this.markStatus(uid);
-    this.markBoss(bossId);
     const ticket = this.ticket(ticketId);
     return { ticketId, status: ticket?.status ?? "WAITING" };
   }
@@ -570,6 +568,8 @@ export class QueueCoordinator extends DurableObject<Env> {
       );
       this.matchBoss(bossId, now);
     });
+    this.markStatus(uid);
+    this.markBoss(bossId);
     const ticket = this.ticket(ticketId);
     return { ticketId, status: ticket?.status ?? "WAITING" };
   }
