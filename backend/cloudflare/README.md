@@ -40,7 +40,7 @@ La interfaz usará «Entrenadores esperando para unirse» y «Anfitriones espera
 - Procesar asignaciones y vencimientos en transacciones SQLite.
 - No consultar Firestore en cada mensaje de cola. El Worker verificará el ID token y, cuando sea necesario, leerá el perfil mediante el token del propio usuario. El coordinador conservará en SQLite solo los datos mínimos necesarios durante la solicitud activa. El Código de Entrenador del anfitrión solo se enviará a los participantes que ya hayan sido asignados a esa sesión; nunca se incluirá en los contadores ni en difusiones generales. Se eliminará de la caché al cerrar o vencer la sesión.
 - Aplicar deduplicación, límites por UID, límites de tamaño de mensajes y presupuestos internos conservadores.
-- Mantener las filas necesarias para auditoría mínima y hacer limpieza en lotes; las eliminaciones también consumen escrituras.
+- Mantener las filas necesarias para auditoría mínima. La política de retención y limpieza por lotes todavía está pendiente y deberá implementarse antes de producción; las eliminaciones también consumen escrituras.
 - Reservar margen: no diseñar para consumir el 100 % de las cuotas gratuitas.
 
 ## Cuotas oficiales consultadas (Workers Free)
@@ -86,6 +86,12 @@ El UID se obtendrá del token verificado, nunca de un UID enviado libremente por
 
 Los campos de identidad se obtienen del token verificado, nunca de un UID indicado por el cliente. Para altas nuevas el Worker valida el documento trainerProfiles del propio usuario en Firestore; el resultado válido se conserva en caché de memoria por cinco minutos para reducir lecturas. El Código de Entrenador y el Nickname no se copian a las colas. Los participantes asignados reciben los UID de sus compañeros y consultan los perfiles mediante las reglas existentes de Firestore.
 
+## Validación automatizada
+
+La ejecución de GitHub Actions [#51755722765](https://github.com/zeajeison-dot/RaidsPoGo/actions/runs/51755722765) terminó correctamente: 7 pruebas de integración, comprobación TypeScript y empaquetado de prueba de Wrangler. Las pruebas cubren IDs reales con espacios, asignación FIFO, capacidad solicitada, duplicados, exclusión tras 60 segundos, prioridad tras 120 segundos y cierre de sesión.
+
+Esta validación se ejecuta en entorno local de pruebas de Cloudflare; no significa que el Worker esté desplegado ni que se haya probado contra una cuenta Firebase/Cloudflare de producción.
+
 ## Antes de activar producción
 
 - Pruebas de concurrencia con varios anfitriones y participantes.
@@ -93,6 +99,7 @@ Los campos de identidad se obtienen del token verificado, nunca de un UID indica
 - Pruebas de los límites de 60 y 120 segundos.
 - Pruebas de prioridad tras el vencimiento del anfitrión.
 - Pruebas de presupuesto de CPU, filas SQLite y mensajes.
+- Implementar retención y limpieza por lotes de sesiones y tickets antiguos.
 - Reglas de Firebase revisadas para asegurar que los clientes no puedan alterar colas ni sesiones.
 - Integración controlada con la creación/cierre de salas Firestore.
 - Despliegue de prueba separado de la APK Release.
