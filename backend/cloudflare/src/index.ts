@@ -290,7 +290,7 @@ export class QueueCoordinator extends DurableObject<Env> {
         ON raid_sessions(status, host_deadline);
       CREATE TABLE IF NOT EXISTS session_members (
         session_id TEXT NOT NULL,
-        ticket_id TEXT NOT NULL UNIQUE,
+        ticket_id TEXT NOT NULL,
         uid TEXT NOT NULL,
         confirm_deadline INTEGER NOT NULL,
         confirmed_at INTEGER,
@@ -299,6 +299,8 @@ export class QueueCoordinator extends DurableObject<Env> {
       );
       CREATE INDEX IF NOT EXISTS idx_members_deadline
         ON session_members(status, confirm_deadline);
+      CREATE INDEX IF NOT EXISTS idx_members_ticket
+        ON session_members(ticket_id, uid, status);
       CREATE TABLE IF NOT EXISTS daily_usage (
         day TEXT PRIMARY KEY,
         new_tickets INTEGER NOT NULL DEFAULT 0,
