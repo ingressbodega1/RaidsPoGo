@@ -2,6 +2,8 @@ package com.zeajeison.raidspogo.data.raids
 
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -174,15 +176,17 @@ class QueueRepository(
             .post(body)
             .build()
 
-        client.newCall(request).execute().use { response ->
-            val text = response.body()?.string().orEmpty()
-            val result = if (text.isBlank()) JSONObject() else JSONObject(text)
-            if (!response.isSuccessful) {
-                throw IOException(result.optString("error").ifBlank {
-                    "El servidor respondió HTTP ${response.code()}."
-                })
+        return withContext(Dispatchers.IO) {
+            client.newCall(request).execute().use { response ->
+                val text = response.body()?.string().orEmpty()
+                val result = if (text.isBlank()) JSONObject() else JSONObject(text)
+                if (!response.isSuccessful) {
+                    throw IOException(result.optString("error").ifBlank {
+                        "El servidor respondió HTTP ${response.code()}."
+                    })
+                }
+                result
             }
-            return result
         }
     }
 
