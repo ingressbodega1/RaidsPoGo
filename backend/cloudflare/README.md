@@ -88,7 +88,7 @@ Los campos de identidad se obtienen del token verificado, nunca de un UID indica
 
 ## Validación automatizada
 
-La ejecución de GitHub Actions [#51755722765](https://github.com/zeajeison-dot/RaidsPoGo/actions/runs/51755722765) terminó correctamente: 8 pruebas de integración, comprobación TypeScript y empaquetado de prueba de Wrangler. Las pruebas cubren IDs reales con espacios, asignación FIFO, capacidad solicitada, duplicados, exclusión tras 60 segundos, prioridad tras 120 segundos y cierre de sesión.
+La ejecución de GitHub Actions [#51755722765](https://github.com/zeajeison-dot/RaidsPoGo/actions/runs/51755722765) terminó correctamente con 7 pruebas de integración, comprobación TypeScript y empaquetado de prueba de Wrangler. Después se añadió una prueba de concurrencia entre dos anfitriones y se optimizó la difusión de contadores mediante deltas; esa revisión ampliada está pendiente de la siguiente ejecución de CI.
 
 Esta validación se ejecuta en entorno local de pruebas de Cloudflare; no significa que el Worker esté desplegado ni que se haya probado contra una cuenta Firebase/Cloudflare de producción.
 
