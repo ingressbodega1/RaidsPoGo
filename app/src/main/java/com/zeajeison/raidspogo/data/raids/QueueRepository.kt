@@ -179,7 +179,7 @@ class QueueRepository(
 
         return withContext(Dispatchers.IO) {
             client.newCall(request).execute().use { response ->
-                val text = response.body.string()
+                val text = response.body?.string().orEmpty()
                 val result = if (text.isBlank()) JSONObject() else JSONObject(text)
                 if (!response.isSuccessful) {
                     throw IOException(result.optString("error").ifBlank {
