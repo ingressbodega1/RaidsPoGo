@@ -41,6 +41,9 @@ jobs:
       - name: Instalar dependencias
         run: npm install --no-audit --no-fund
 
+      - name: Ejecutar pruebas de integración de colas
+        run: npm test
+
       - name: Comprobar tipos TypeScript
         run: npm run typecheck
 
