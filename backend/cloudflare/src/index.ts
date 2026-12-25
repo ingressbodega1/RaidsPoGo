@@ -255,6 +255,7 @@ export default {
 
 export class QueueCoordinator extends DurableObject<Env> {
   private readonly pendingStatusUids = new Set<string>();
+  private readonly pendingBossIds = new Set<string>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -537,6 +538,9 @@ export class QueueCoordinator extends DurableObject<Env> {
       this.matchBoss(bossId, now);
     });
     this.markStatus(uid);
+    this.markBoss(bossId);
+    this.markStatus(uid);
+    this.markBoss(bossId);
     const ticket = this.ticket(ticketId);
     return { ticketId, status: ticket?.status ?? "WAITING" };
   }
@@ -586,6 +590,7 @@ export class QueueCoordinator extends DurableObject<Env> {
       if (candidates.length < host.requested_count) return;
 
       const sessionId = crypto.randomUUID();
+      this.markBoss(bossId);
       this.markStatus(host.uid);
       const hostDeadline = now + HOST_DEADLINE_MS;
       this.ctx.storage.sql.exec(
@@ -678,6 +683,7 @@ export class QueueCoordinator extends DurableObject<Env> {
       Date.now(), ticketId,
     );
     this.markStatus(uid);
+    this.markBoss(ticket.boss_id);
     return { status: "CANCELLED" };
   }
 
@@ -763,6 +769,7 @@ export class QueueCoordinator extends DurableObject<Env> {
           "UPDATE tickets SET status='EXPIRED',updated_at=? WHERE id=?",
           now, session.host_ticket_id,
         );
+        this.markBoss(session.boss_id);
         this.markStatus(session.host_uid);
         const stillPending = this.ctx.storage.sql.exec<{ ticket_id: string; uid: string }>(
           "SELECT ticket_id,uid FROM session_members WHERE session_id=? AND status='PENDING'",
@@ -823,10 +830,29 @@ export class QueueCoordinator extends DurableObject<Env> {
     this.pendingStatusUids.add(uid);
   }
 
+  private markBoss(bossId: string): void {
+    this.pendingBossIds.add(bossId);
+  }
+
+  private countForBoss(bossId: string): {
+    bossId: string; trainersWaiting: number; hostsWaiting: number;
+  } {
+    const rows = this.ctx.storage.sql.exec<{ kind: string; count: number }>(
+      "SELECT kind,COUNT(*) AS count FROM tickets WHERE boss_id=? AND status IN ('WAITING','PRIORITY') GROUP BY kind",
+      bossId,
+    ).toArray();
+    const result = { bossId, trainersWaiting: 0, hostsWaiting: 0 };
+    for (const row of rows) {
+      if (row.kind === "TRAINER") result.trainersWaiting = row.count;
+      if (row.kind === "HOST") result.hostsWaiting = row.count;
+    }
+    return result;
+  }
+
   private broadcastSnapshot(sendCounts: boolean): void {
-    const payload = sendCounts
-      ? JSON.stringify({ type: "snapshot", data: this.snapshot() })
-      : null;
+    const countUpdates = sendCounts
+      ? [...this.pendingBossIds].map((bossId) => this.countForBoss(bossId))
+      : [];
     for (const ws of this.ctx.getWebSockets()) {
       try {
         const attachment = ws.deserializeAttachment() as { uid?: string; exp?: number } | null;
@@ -834,13 +860,16 @@ export class QueueCoordinator extends DurableObject<Env> {
           ws.close(1008, "La sesión de Firebase ha vencido.");
           continue;
         }
-        if (payload) ws.send(payload);
+        for (const update of countUpdates) {
+          ws.send(JSON.stringify({ type: "count_update", data: update }));
+        }
         if (attachment?.uid && this.pendingStatusUids.has(attachment.uid)) {
           ws.send(JSON.stringify({ type: "my_status", data: this.getUserStatus(attachment.uid) }));
         }
       } catch { /* se elimina al cerrar */ }
     }
     this.pendingStatusUids.clear();
+    this.pendingBossIds.clear();
   }
 
   private ticket(id: string): TicketRow | undefined {
