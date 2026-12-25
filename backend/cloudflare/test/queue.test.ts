@@ -1,0 +1,164 @@
+import { env } from "cloudflare:workers";
+import { runInDurableObject, runDurableObjectAlarm } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+
+type QueueBinding = {
+  idFromName(name: string): DurableObjectId;
+  get(id: DurableObjectId): DurableObjectStub;
+};
+
+const namespace = (env as unknown as { QUEUE_COORDINATOR: QueueBinding }).QUEUE_COORDINATOR;
+
+function newStub() {
+  return namespace.get(namespace.idFromName(crypto.randomUUID()));
+}
+
+async function post(stub: DurableObjectStub, uid: string, payload: Record<string, unknown>) {
+  const response = await stub.fetch("https://queue.test/api/queue", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-authenticated-uid": uid,
+    },
+    body: JSON.stringify(payload),
+  });
+  return {
+    statusCode: response.status,
+    body: await response.json() as Record<string, unknown>,
+  };
+}
+
+describe("Coordinador de colas Raids PoGo", () => {
+  let stub: DurableObjectStub;
+
+  beforeEach(() => {
+    stub = newStub();
+  });
+
+  it("mantiene entrenadores esperando hasta completar la cantidad solicitada", async () => {
+    await post(stub, "trainer-1", { action: "join", bossId: "lugia" });
+    await post(stub, "trainer-2", { action: "join", bossId: "lugia" });
+
+    const hostWaiting = await post(stub, "host-1", {
+      action: "host",
+      bossId: "lugia",
+      requiredParticipants: 3,
+    });
+    expect(hostWaiting.body.status).toBe("WAITING");
+
+    await post(stub, "trainer-3", { action: "join", bossId: "lugia" });
+    const hostStatus = await post(stub, "host-1", { action: "myStatus" });
+    const tickets = hostStatus.body.tickets as Array<Record<string, unknown>>;
+    const assigned = tickets.find((ticket) => ticket.kind === "HOST");
+
+    expect(assigned?.status).toBe("ASSIGNED");
+    expect(assigned?.requestedParticipants).toBe(3);
+    expect((assigned?.participants as unknown[])).toHaveLength(3);
+  });
+
+  it("asigna participantes en orden FIFO", async () => {
+    await post(stub, "trainer-first", { action: "join", bossId: "dialga" });
+    await post(stub, "trainer-second", { action: "join", bossId: "dialga" });
+    await post(stub, "host-fifo", {
+      action: "host",
+      bossId: "dialga",
+      requiredParticipants: 2,
+    });
+
+    const status = await post(stub, "host-fifo", { action: "myStatus" });
+    const tickets = status.body.tickets as Array<Record<string, unknown>>;
+    const host = tickets.find((ticket) => ticket.kind === "HOST");
+    const participants = host?.participants as Array<{ uid: string }>;
+
+    expect(participants.map((participant) => participant.uid)).toEqual([
+      "trainer-first",
+      "trainer-second",
+    ]);
+  });
+
+  it("evita duplicados y que un entrenador ocupe dos roles para el mismo jefe", async () => {
+    const first = await post(stub, "same-user", { action: "join", bossId: "mewtwo" });
+    const duplicate = await post(stub, "same-user", { action: "join", bossId: "mewtwo" });
+    expect(duplicate.body.ticketId).toBe(first.body.ticketId);
+    expect(duplicate.body.duplicate).toBe(true);
+
+    const conflictingHost = await post(stub, "same-user", {
+      action: "host",
+      bossId: "mewtwo",
+      requiredParticipants: 1,
+    });
+    expect(conflictingHost.statusCode).toBe(409);
+  });
+
+  it("devuelve prioridad a quien confirmó si el anfitrión vence", async () => {
+    await post(stub, "priority-trainer", { action: "join", bossId: "rayquaza" });
+    await post(stub, "expired-trainer", { action: "join", bossId: "rayquaza" });
+    await post(stub, "host-old", {
+      action: "host",
+      bossId: "rayquaza",
+      requiredParticipants: 2,
+    });
+
+    const participantStatus = await post(stub, "priority-trainer", { action: "myStatus" });
+    const participantTickets = participantStatus.body.tickets as Array<Record<string, unknown>>;
+    const participantTicket = participantTickets.find((ticket) => ticket.kind === "TRAINER");
+    expect(participantTicket?.status).toBe("ASSIGNED");
+
+    await post(stub, "priority-trainer", {
+      action: "confirmFriendRequest",
+      ticketId: participantTicket?.ticketId,
+    });
+
+    await runInDurableObject(stub, (instance, state) => {
+      const session = state.storage.sql.exec<{ id: string }>(
+        "SELECT id FROM raid_sessions WHERE host_uid='host-old' LIMIT 1",
+      ).one();
+      state.storage.sql.exec(
+        "UPDATE raid_sessions SET host_deadline=? WHERE id=?",
+        Date.now() - 1,
+        session.id,
+      );
+      return instance;
+    });
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+
+    await post(stub, "new-trainer", { action: "join", bossId: "rayquaza" });
+    await post(stub, "host-new", {
+      action: "host",
+      bossId: "rayquaza",
+      requiredParticipants: 1,
+    });
+
+    const newHostStatus = await post(stub, "host-new", { action: "myStatus" });
+    const newHostTickets = newHostStatus.body.tickets as Array<Record<string, unknown>>;
+    const newHost = newHostTickets.find((ticket) => ticket.kind === "HOST");
+    const participants = newHost?.participants as Array<{ uid: string }>;
+
+    expect(newHost?.status).toBe("ASSIGNED");
+    expect(participants[0]?.uid).toBe("priority-trainer");
+  });
+
+  it("cierra la sesión cuando el anfitrión confirma que envió la invitación", async () => {
+    await post(stub, "trainer-close", { action: "join", bossId: "kyogre" });
+    await post(stub, "host-close", {
+      action: "host",
+      bossId: "kyogre",
+      requiredParticipants: 1,
+    });
+
+    const before = await post(stub, "host-close", { action: "myStatus" });
+    const tickets = before.body.tickets as Array<Record<string, unknown>>;
+    const host = tickets.find((ticket) => ticket.kind === "HOST");
+    expect(host?.status).toBe("ASSIGNED");
+
+    const closed = await post(stub, "host-close", {
+      action: "invitationSent",
+      sessionId: host?.sessionId,
+    });
+    expect(closed.body.status).toBe("CLOSED");
+
+    const after = await post(stub, "trainer-close", { action: "myStatus" });
+    const trainerTickets = after.body.tickets as Array<Record<string, unknown>>;
+    expect(trainerTickets[0]?.status).toBe("CLOSED");
+  });
+});
