@@ -697,6 +697,17 @@ export class QueueCoordinator extends DurableObject<Env> {
           now, session.host_ticket_id,
         );
         this.markStatus(session.host_uid);
+        const stillPending = this.ctx.storage.sql.exec<{ ticket_id: string; uid: string }>(
+          "SELECT ticket_id,uid FROM session_members WHERE session_id=? AND status='PENDING'",
+          session.id,
+        ).toArray();
+        for (const member of stillPending) {
+          this.markStatus(member.uid);
+          this.ctx.storage.sql.exec(
+            "UPDATE tickets SET status='EXPIRED',updated_at=? WHERE id=? AND status='ASSIGNED'",
+            now, member.ticket_id,
+          );
+        }
         const confirmed = this.ctx.storage.sql.exec<{ ticket_id: string; uid: string }>(
           "SELECT m.ticket_id,m.uid FROM session_members m JOIN tickets t ON t.id=m.ticket_id WHERE m.session_id=? AND m.status='CONFIRMED' ORDER BY t.seq ASC",
           session.id,
