@@ -386,6 +386,7 @@ export class QueueCoordinator extends DurableObject<Env> {
     const now = Date.now();
     const ticketId = crypto.randomUUID();
     this.ctx.storage.transactionSync(() => {
+      this.incrementDailyTicketCount();
       this.ctx.storage.sql.exec(
         "INSERT INTO tickets (id,uid,boss_id,kind,requested_count,status,seq,created_at,updated_at) VALUES (?,?,?,'TRAINER',0,'WAITING',?,?,?)",
         ticketId, uid, bossId, this.nextSequence(), now, now,
@@ -414,6 +415,7 @@ export class QueueCoordinator extends DurableObject<Env> {
     const now = Date.now();
     const ticketId = crypto.randomUUID();
     this.ctx.storage.transactionSync(() => {
+      this.incrementDailyTicketCount();
       this.ctx.storage.sql.exec(
         "INSERT INTO tickets (id,uid,boss_id,kind,requested_count,status,seq,created_at,updated_at) VALUES (?,?,?,'HOST',?,'WAITING',?,?,?)",
         ticketId, uid, bossId, requestedCount, this.nextSequence(), now, now,
