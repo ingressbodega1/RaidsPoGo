@@ -344,14 +344,14 @@ export class QueueCoordinator extends DurableObject<Env> {
     ).toArray()[0];
     if (existing) return { ticketId: existing.id, status: existing.status, duplicate: true };
 
-    this.enforceUserTicketLimit(uid);
-    this.enforceDailyMutationBudget(true);
-    this.enforceDailyTicketLimit();
     const otherRole = this.ctx.storage.sql.exec<{ id: string }>(
       "SELECT id FROM tickets WHERE uid=? AND boss_id=? AND status IN ('WAITING','PRIORITY','ASSIGNED') LIMIT 1",
       uid, bossId,
     ).toArray()[0];
     if (otherRole) throw new Error("Ya tienes una solicitud activa para este jefe Pokémon.");
+    this.enforceUserTicketLimit(uid);
+    this.enforceDailyMutationBudget(true);
+    this.enforceDailyTicketLimit();
 
     const now = Date.now();
     const ticketId = crypto.randomUUID();
@@ -373,14 +373,14 @@ export class QueueCoordinator extends DurableObject<Env> {
     ).toArray()[0];
     if (existing) return { ticketId: existing.id, status: existing.status, duplicate: true };
 
-    this.enforceUserTicketLimit(uid);
-    this.enforceDailyMutationBudget(true);
-    this.enforceDailyTicketLimit();
     const otherRole = this.ctx.storage.sql.exec<{ id: string }>(
       "SELECT id FROM tickets WHERE uid=? AND boss_id=? AND status IN ('WAITING','PRIORITY','ASSIGNED') LIMIT 1",
       uid, bossId,
     ).toArray()[0];
     if (otherRole) throw new Error("Ya tienes una solicitud activa para este jefe Pokémon.");
+    this.enforceUserTicketLimit(uid);
+    this.enforceDailyMutationBudget(true);
+    this.enforceDailyTicketLimit();
     const now = Date.now();
     const ticketId = crypto.randomUUID();
     this.ctx.storage.transactionSync(() => {
@@ -396,6 +396,7 @@ export class QueueCoordinator extends DurableObject<Env> {
 
   private matchBoss(bossId: string, now: number): void {
     for (;;) {
+      if (this.dailyTrackedMutations() >= MAX_DAILY_TRACKED_MUTATIONS - 5_000) return;
       const host = this.ctx.storage.sql.exec<TicketRow>(
         "SELECT * FROM tickets WHERE boss_id = ? AND kind = 'HOST' AND status = 'WAITING' ORDER BY seq ASC LIMIT 1",
         bossId,
@@ -637,14 +638,18 @@ export class QueueCoordinator extends DurableObject<Env> {
     );
   }
 
-  private enforceDailyMutationBudget(isNewTicket: boolean): void {
+  private dailyTrackedMutations(): number {
     const day = new Date().toISOString().slice(0, 10);
     const row = this.ctx.storage.sql.exec<{ tracked_mutations: number }>(
       "SELECT tracked_mutations FROM daily_usage WHERE day=?",
       day,
     ).toArray()[0];
+    return row?.tracked_mutations ?? 0;
+  }
+
+  private enforceDailyMutationBudget(isNewTicket: boolean): void {
     const limit = isNewTicket ? MAX_DAILY_NEW_MUTATIONS : MAX_DAILY_TRACKED_MUTATIONS;
-    if ((row?.tracked_mutations ?? 0) >= limit) {
+    if (this.dailyTrackedMutations() >= limit) {
       throw new Error("Se alcanzó el límite preventivo diario de operaciones. Inténtalo después del reinicio de cuota.");
     }
   }
