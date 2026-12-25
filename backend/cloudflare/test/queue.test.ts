@@ -148,10 +148,12 @@ describe("Coordinador de colas Raids PoGo", () => {
     const participantTicket = participantTickets.find((ticket) => ticket.kind === "TRAINER");
     expect(participantTicket?.status).toBe("ASSIGNED");
 
-    await post(stub, "priority-trainer", {
+    const confirmation = await post(stub, "priority-trainer", {
       action: "confirmFriendRequest",
       ticketId: participantTicket?.ticketId,
     });
+    expect(confirmation.statusCode).toBe(200);
+    expect(confirmation.body.status).toBe("CONFIRMED");
 
     await runInDurableObject(stub, (instance, state) => {
       const session = state.storage.sql.exec<{ id: string }>(
@@ -164,6 +166,13 @@ describe("Coordinador de colas Raids PoGo", () => {
       );
     });
     expect(await runDurableObjectAlarm(stub)).toBe(true);
+
+    const priorityState = await runInDurableObject(stub, (_instance, state) => {
+      return state.storage.sql.exec<{ uid: string; status: string; seq: number }>(
+        "SELECT uid,status,seq FROM tickets WHERE boss_id='rayquaza' ORDER BY seq ASC",
+      ).toArray();
+    });
+    expect(priorityState.find((ticket) => ticket.uid === "priority-trainer")?.status).toBe("PRIORITY");
 
     const expiredStatus = await post(stub, "expired-trainer", { action: "myStatus" });
     const expiredTickets = expiredStatus.body.tickets as Array<Record<string, unknown>>;
