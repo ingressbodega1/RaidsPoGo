@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 import com.zeajeison.raidspogo.data.raids.RaidBoss
+import com.zeajeison.raidspogo.R
 import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Locale
