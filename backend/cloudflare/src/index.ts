@@ -518,11 +518,13 @@ export class QueueCoordinator extends DurableObject<Env> {
     ).toArray()[0];
     if (existing) return { ticketId: existing.id, status: existing.status, duplicate: true };
 
-    const otherRole = this.ctx.storage.sql.exec<{ id: string }>(
-      "SELECT id FROM tickets WHERE uid=? AND boss_id=? AND status IN ('WAITING','PRIORITY','ASSIGNED') LIMIT 1",
-      uid, bossId,
+    const activeTicket = this.ctx.storage.sql.exec<{ id: string; boss_id: string; kind: string }>(
+      "SELECT id,boss_id,kind FROM tickets WHERE uid=? AND status IN ('WAITING','PRIORITY','ASSIGNED') LIMIT 1",
+      uid,
     ).toArray()[0];
-    if (otherRole) throw new Error("Ya tienes una solicitud activa para este jefe Pokémon.");
+    if (activeTicket) {
+      throw new Error("Ya tienes una participación activa. Debes terminarla o abandonar la cola antes de unirte o crear otra sala.");
+    }
     this.enforceUserTicketLimit(uid);
     this.enforceDailyMutationBudget(true);
     this.enforceDailyTicketLimit();
