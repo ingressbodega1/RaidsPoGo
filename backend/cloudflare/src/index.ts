@@ -39,7 +39,7 @@ interface SessionRow {
   requested_count: number;
   status: string;
   host_deadline: number;
-  completed_at?: number | null;
+  completed_at: number | null;
 }
 
 const MAX_BODY_BYTES = 4_096;
