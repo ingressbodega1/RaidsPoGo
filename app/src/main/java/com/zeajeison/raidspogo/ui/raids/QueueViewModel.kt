@@ -38,13 +38,14 @@ data class QueueUiState(
 
     fun pendingSessionTicketFor(bossId: String): QueueTicket? =
         tickets.firstOrNull {
-            it.bossId == bossId && it.kind == "HOST" &&
-                it.sessionStatus in setOf("CLOSED", "COMPLETED")
-        }?.takeIf { ticket ->
-            ticket.sessionStatus == "CLOSED" || ticket.participants.any { it.hostEvaluation == null }
-        } ?: tickets.firstOrNull {
-            it.bossId == bossId && it.kind == "TRAINER" &&
-                it.sessionStatus == "COMPLETED" && !it.participantReviewSubmitted
+            it.bossId == bossId &&
+                it.sessionStatus in setOf("CLOSED", "COMPLETED") &&
+                (
+                    (it.kind == "HOST" &&
+                        (it.sessionStatus == "CLOSED" || it.participants.any { member -> member.hostEvaluation == null })) ||
+                    (it.kind == "TRAINER" &&
+                        (it.sessionStatus == "CLOSED" || !it.participantReviewSubmitted))
+                )
         }
 }
 
