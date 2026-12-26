@@ -562,12 +562,22 @@ export class QueueCoordinator extends DurableObject<Env> {
               "SELECT participated,reason FROM host_participant_reviews WHERE session_id=? AND participant_uid=?",
               session.id, participant.uid,
             ).toArray()[0];
+            const participantEvaluation = this.ctx.storage.sql.exec<{ entered: number }>(
+              "SELECT entered FROM participant_host_reviews WHERE session_id=? AND participant_uid=?",
+              session.id, participant.uid,
+            ).toArray()[0];
+            const discrepancy = this.ctx.storage.sql.exec<{ participant_uid: string }>(
+              "SELECT participant_uid FROM evaluation_discrepancies WHERE session_id=? AND participant_uid=?",
+              session.id, participant.uid,
+            ).toArray()[0];
             return {
               ...participant,
               hostEvaluation: evaluation ? {
                 participated: evaluation.participated === 1,
                 reason: evaluation.reason,
               } : null,
+              participantEntered: participantEvaluation ? participantEvaluation.entered === 1 : null,
+              hasDiscrepancy: Boolean(discrepancy),
             };
           });
           return {
