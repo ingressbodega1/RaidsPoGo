@@ -763,6 +763,12 @@ export class QueueCoordinator extends DurableObject<Env> {
           sessionId, now, host.id,
         );
       }
+      if (openSession) {
+        this.ctx.storage.sql.exec(
+          "UPDATE raid_sessions SET host_deadline=0 WHERE id=? AND status='ACTIVE'",
+          sessionId,
+        );
+      }
       this.markStatus(host.uid);
       for (const participant of candidates) {
         this.markStatus(participant.uid);
@@ -791,19 +797,30 @@ export class QueueCoordinator extends DurableObject<Env> {
       throw new Error("El plazo de 60 segundos terminó. Debes volver a solicitar unirte.");
     }
     this.enforceDailyMutationBudget(false);
+    let hostDeadline = 0;
     this.ctx.storage.transactionSync(() => {
       this.ctx.storage.sql.exec(
         "UPDATE session_members SET status='CONFIRMED',confirmed_at=? WHERE ticket_id=? AND uid=?",
         now, ticketId, uid,
       );
+      const pending = this.ctx.storage.sql.exec<{ count: number }>(
+        "SELECT COUNT(*) AS count FROM session_members WHERE session_id=? AND status='PENDING'",
+        member.session_id,
+      ).one().count;
+      hostDeadline = pending === 0 ? now + HOST_DEADLINE_MS : 0;
       this.ctx.storage.sql.exec(
         "UPDATE raid_sessions SET host_deadline=? WHERE id=? AND status='ACTIVE'",
-        now + HOST_DEADLINE_MS, member.session_id,
+        hostDeadline, member.session_id,
       );
     });
     this.markStatus(uid);
     this.markStatus(member.host_uid);
-    return { status: "CONFIRMED", sessionId: member.session_id, hostDeadline: now + HOST_DEADLINE_MS };
+    return {
+      status: "CONFIRMED",
+      sessionId: member.session_id,
+      hostDeadline,
+      waitingForOtherConfirmations: hostDeadline === 0,
+    };
   }
 
   private cancelRoom(uid: string, sessionId: string): unknown {
