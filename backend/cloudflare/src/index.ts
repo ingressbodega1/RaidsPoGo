@@ -659,13 +659,13 @@ export class QueueCoordinator extends DurableObject<Env> {
 
   private join(uid: string, bossId: string): unknown {
     const existing = this.ctx.storage.sql.exec<TicketRow>(
-      "SELECT * FROM tickets WHERE uid = ? AND boss_id = ? AND kind = 'TRAINER' AND status IN ('WAITING','PRIORITY','ASSIGNED') LIMIT 1",
+      "SELECT * FROM tickets WHERE uid = ? AND boss_id = ? AND kind = 'TRAINER' AND status IN ('WAITING','PRIORITY','ASSIGNED','CLOSED') LIMIT 1",
       uid, bossId,
     ).toArray()[0];
     if (existing) return { ticketId: existing.id, status: existing.status, duplicate: true };
 
     const activeTicket = this.ctx.storage.sql.exec<{ id: string; boss_id: string; kind: string }>(
-      "SELECT id,boss_id,kind FROM tickets WHERE uid=? AND status IN ('WAITING','PRIORITY','ASSIGNED') LIMIT 1",
+      "SELECT id,boss_id,kind FROM tickets WHERE uid=? AND status IN ('WAITING','PRIORITY','ASSIGNED','CLOSED') LIMIT 1",
       uid,
     ).toArray()[0];
     if (activeTicket) {
@@ -699,7 +699,7 @@ export class QueueCoordinator extends DurableObject<Env> {
     if (existing) return { ticketId: existing.id, status: existing.status, duplicate: true };
 
     const activeTicket = this.ctx.storage.sql.exec<{ id: string; boss_id: string; kind: string }>(
-      "SELECT id,boss_id,kind FROM tickets WHERE uid=? AND status IN ('WAITING','PRIORITY','ASSIGNED') LIMIT 1",
+      "SELECT id,boss_id,kind FROM tickets WHERE uid=? AND status IN ('WAITING','PRIORITY','ASSIGNED','CLOSED') LIMIT 1",
       uid,
     ).toArray()[0];
     if (activeTicket) {
@@ -1261,7 +1261,7 @@ export class QueueCoordinator extends DurableObject<Env> {
 
   private enforceUserTicketLimit(uid: string): void {
     const row = this.ctx.storage.sql.exec<{ count: number }>(
-      "SELECT COUNT(*) AS count FROM tickets WHERE uid=? AND status IN ('WAITING','PRIORITY','ASSIGNED')",
+      "SELECT COUNT(*) AS count FROM tickets WHERE uid=? AND status IN ('WAITING','PRIORITY','ASSIGNED','CLOSED')",
       uid,
     ).one();
     if (row.count >= MAX_ACTIVE_TICKETS_PER_USER) {
