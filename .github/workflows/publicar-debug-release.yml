@@ -1,0 +1,68 @@
+name: Publicar APK Debug en Release de prueba
+
+on:
+  push:
+    branches:
+      - integracion-colas-android
+    paths:
+      - "app/**"
+      - "gradle/**"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/publicar-debug-release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  compilar-y-publicar:
+    name: Compilar APK Debug y publicar Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Configurar Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Ejecutar pruebas unitarias
+        run: gradle --no-daemon testDebugUnitTest
+
+      - name: Compilar APK Debug
+        run: gradle --no-daemon assembleDebug
+
+      - name: Preparar APK
+        run: |
+          mkdir -p release
+          cp app/build/outputs/apk/debug/app-debug.apk "release/Raids-PoGo-Debug.apk"
+
+      - name: Publicar Release de prueba
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: debug-${{ github.run_number }}
+          name: Raids PoGo Debug #${{ github.run_number }}
+          body: |
+            APK Debug generada automáticamente desde la rama integracion-colas-android.
+
+            Commit: ${{ github.sha }}
+
+            Esta versión es únicamente para pruebas. No es una versión de distribución.
+          prerelease: true
+          make_latest: false
+          files: release/Raids-PoGo-Debug.apk
