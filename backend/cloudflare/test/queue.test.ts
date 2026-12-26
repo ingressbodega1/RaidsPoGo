@@ -385,6 +385,18 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(participantTicket?.sessionStatus).toBe("COMPLETED");
     expect(participantTicket?.participantReviewSubmitted).toBe(true);
 
+    const hostCanJoinAgain = await post(stub, "review-host", {
+      action: "join",
+      bossId: "kyogre",
+    });
+    expect(hostCanJoinAgain.statusCode).toBe(200);
+    const participantCanJoinAgain = await post(stub, "review-participant", {
+      action: "host",
+      bossId: "groudon",
+      requiredParticipants: 1,
+    });
+    expect(participantCanJoinAgain.statusCode).toBe(200);
+
     const snapshotResponse = await stub.fetch("https://queue.test/api/queue", {
       headers: { "x-authenticated-uid": "review-host" },
     });
