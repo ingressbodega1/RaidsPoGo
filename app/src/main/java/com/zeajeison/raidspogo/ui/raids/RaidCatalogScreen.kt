@@ -19,13 +19,16 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.window.Dialog
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.TextButton
@@ -51,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.material.icons.Icons
@@ -347,87 +351,194 @@ private fun QueueCardControls(
     var showHostDialog by remember(boss.id) { mutableStateOf(false) }
     var requestedParticipants by remember(boss.id) { mutableIntStateOf(5) }
     var selectedWeather by remember(boss.id) { mutableStateOf("SOLEADO") }
-    var selectedGymTeam by remember(boss.id) { mutableStateOf("NEUTRAL") }
+    var selectedGymTeam by remember(boss.id) { mutableStateOf("INSTINCT") }
 
     if (showHostDialog) {
-        AlertDialog(
-            modifier = Modifier.fillMaxWidth(0.96f).widthIn(max = 560.dp),
-            properties = DialogProperties(usePlatformDefaultWidth = false),
+        Dialog(
             onDismissRequest = { showHostDialog = false },
-            title = { Text("Crear sala para ${pokemonNameSpanish(boss.name)}") },
-            text = {
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(0.94f).widthIn(max = 560.dp),
+                shape = RoundedCornerShape(30.dp),
+                color = Color(0xFF17233F),
+                border = BorderStroke(2.dp, Color(0xFF34496F)),
+                shadowElevation = 18.dp
+            ) {
                 Column(
-                    modifier = Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 680.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(15.dp)
                 ) {
-                    Text("Entrenadores adicionales", color = RaidMuted)
-                    (1..10).toList().chunked(5).forEach { numbers ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            numbers.forEach { number ->
-                                FilterChip(
-                                    selected = requestedParticipants == number,
-                                    onClick = { requestedParticipants = number },
-                                    modifier = Modifier.weight(1f),
-                                    label = { Text(number.toString()) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Crear sala",
+                            modifier = Modifier.weight(1f),
+                            color = Color.White,
+                            fontSize = 29.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        IconButton(onClick = { showHostDialog = false }) {
+                            Text("×", color = Color(0xFFE4ECFF), fontSize = 34.sp)
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("👥", fontSize = 25.sp)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "Participantes",
+                            color = Color(0xFFE1E9FA),
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(40.dp),
+                        color = Color(0xFF293F67),
+                        border = BorderStroke(1.dp, Color(0xFF405B89))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            TextButton(
+                                onClick = { if (requestedParticipants > 1) requestedParticipants-- },
+                                enabled = requestedParticipants > 1
+                            ) { Text("−", color = Color(0xFFE4ECFF), fontSize = 30.sp) }
+                            Text(
+                                requestedParticipants.toString(),
+                                color = Color.White,
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            TextButton(
+                                onClick = { if (requestedParticipants < 10) requestedParticipants++ },
+                                enabled = requestedParticipants < 10
+                            ) { Text("+", color = Color(0xFFE4ECFF), fontSize = 30.sp) }
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("☀️", fontSize = 24.sp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Clima", color = Color(0xFFE1E9FA), fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    val weatherOptions = listOf(
+                        Triple("SOLEADO", "☀️", "Soleado"),
+                        Triple("LLUVIOSO", "🌧️", "Lluvioso"),
+                        Triple("NUBLADO", "☁️", "Nublado"),
+                        Triple("VIENTO", "🪁", "Viento")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        weatherOptions.forEach { (value, emoji, label) ->
+                            val selected = selectedWeather == value
+                            Surface(
+                                modifier = Modifier.weight(1f).clickable { selectedWeather = value },
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (selected) Color(0xFF35517D) else Color(0xFF263A5E),
+                                border = BorderStroke(
+                                    if (selected) 2.dp else 1.dp,
+                                    if (selected) Color(0xFF55C8E8) else Color(0xFF40577F)
                                 )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(emoji, fontSize = 25.sp)
+                                    Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                }
                             }
                         }
                     }
-                    Text("Clima de la incursión", color = RaidMuted, fontWeight = FontWeight.SemiBold)
-                    listOf(
-                        "SOLEADO" to "☀️ Soleado",
-                        "PARCIAL_NUBLADO" to "⛅ Parcial",
-                        "NUBLADO" to "☁️ Nublado",
-                        "LLUVIOSO" to "🌧️ Lluvia",
-                        "VIENTO" to "🪁 Viento",
-                        "NIEVE" to "❄️ Nieve",
-                        "NIEBLA" to "🌫️ Niebla"
-                    ).chunked(2).forEach { options ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            options.forEach { (value, label) ->
-                                FilterChip(
-                                    selected = selectedWeather == value,
-                                    onClick = { selectedWeather = value },
-                                    modifier = Modifier.weight(1f),
-                                    label = { Text(label, fontSize = 11.sp) }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("🔴", fontSize = 23.sp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Equipo del gimnasio", color = Color(0xFFE1E9FA), fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    val teamOptions = listOf(
+                        Triple("INSTINCT", "Instinto", R.drawable.ic_team_instinct),
+                        Triple("MYSTIC", "Sabiduría", R.drawable.ic_team_mystic),
+                        Triple("VALOR", "Valor", R.drawable.ic_team_valor)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        teamOptions.forEach { (value, label, iconRes) ->
+                            val selected = selectedGymTeam == value
+                            val teamColor = when (value) {
+                                "INSTINCT" -> Color(0xFFFFD52A)
+                                "MYSTIC" -> Color(0xFF239BFA)
+                                else -> Color(0xFFFF5260)
+                            }
+                            Surface(
+                                modifier = Modifier.weight(1f).clickable { selectedGymTeam = value },
+                                shape = RoundedCornerShape(24.dp),
+                                color = if (selected) teamColor.copy(alpha = 0.13f) else Color(0xFF202E4A),
+                                border = BorderStroke(
+                                    if (selected) 2.dp else 1.dp,
+                                    if (selected) teamColor else teamColor.copy(alpha = 0.75f)
                                 )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Image(
+                                        painter = painterResource(iconRes),
+                                        contentDescription = "Equipo $label",
+                                        modifier = Modifier.size(42.dp),
+                                        contentScale = ContentScale.Fit
+                                    )
+                                    Text(
+                                        label,
+                                        color = if (selected) teamColor else Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                         }
                     }
-                    Text("Equipo del gimnasio", color = RaidMuted, fontWeight = FontWeight.SemiBold)
-                    listOf(
-                        "NEUTRAL" to "Neutral",
-                        "INSTINCT" to "Instinto",
-                        "VALOR" to "Valor",
-                        "MYSTIC" to "Sabiduría"
-                    ).chunked(2).forEach { options ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            options.forEach { (value, label) ->
-                                FilterChip(
-                                    selected = selectedGymTeam == value,
-                                    onClick = { selectedGymTeam = value },
-                                    modifier = Modifier.weight(1f),
-                                    leadingIcon = { Text(gymTeamIcon(value), fontSize = 17.sp) },
-                                    label = { Text(label, fontSize = 11.sp) }
-                                )
-                            }
-                        }
+
+                    Button(
+                        onClick = {
+                            showHostDialog = false
+                            viewModel.host(boss.id, requestedParticipants, selectedWeather, selectedGymTeam)
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
+                        enabled = !state.isLoading && globalActiveTicket == null,
+                        shape = RoundedCornerShape(28.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF22C3DD),
+                            contentColor = Color(0xFF071426),
+                            disabledContainerColor = Color(0xFF53677E)
+                        )
+                    ) {
+                        Text("Crear sala", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showHostDialog = false
-                        viewModel.host(boss.id, requestedParticipants, selectedWeather, selectedGymTeam)
-                    },
-                    enabled = !state.isLoading && globalActiveTicket == null
-                ) { Text("Crear sala") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showHostDialog = false }) { Text("Cancelar") }
             }
-        )
+        }
     }
 
     Row(
