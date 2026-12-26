@@ -176,7 +176,7 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(duplicate.body.ticketId).toBe(first.body.ticketId);
   });
 
-  it("expulsa al participante que no confirma dentro de 60 segundos", async () => {
+  it("expulsa al participante que no confirma dentro de 120 segundos y permite reingresar a la sala activa", async () => {
     await post(stub, "late-trainer", { action: "join", bossId: "giratina" });
     await post(stub, "host-late", {
       action: "host",
@@ -216,7 +216,7 @@ describe("Coordinador de colas Raids PoGo", () => {
 
     const rejoin = await post(stub, "late-trainer", { action: "join", bossId: "giratina" });
     expect(rejoin.body.ticketId).not.toBe(ticket?.ticketId);
-    expect(rejoin.body.status).toBe("WAITING");
+    expect(rejoin.body.status).toBe("ASSIGNED");
   });
 
   it("devuelve prioridad a quien confirmó si el anfitrión vence", async () => {
