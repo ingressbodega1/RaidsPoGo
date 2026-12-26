@@ -311,6 +311,17 @@ describe("Coordinador de colas Raids PoGo", () => {
       statusCode: 200,
       body: { status: "COMPLETED", participantsToEvaluate: 1 },
     });
+    const completedTicketStates = await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec<{ uid: string; status: string }>(
+        "SELECT uid,status FROM tickets WHERE uid IN (?,?) ORDER BY uid",
+        "review-host",
+        "review-participant",
+      ).toArray(),
+    );
+    expect(completedTicketStates).toEqual([
+      { uid: "review-host", status: "COMPLETED" },
+      { uid: "review-participant", status: "COMPLETED" },
+    ]);
 
     const hostEvaluation = await post(stub, "review-host", {
       action: "evaluateParticipant",
