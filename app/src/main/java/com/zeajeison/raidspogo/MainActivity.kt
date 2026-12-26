@@ -303,7 +303,7 @@ private fun PantallaInicioRaids(
                                 )
                                 Text(
                                     "$completedCount realizadas",
-                                    color = RaidMuted,
+                                    color = TextoSecundario,
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
