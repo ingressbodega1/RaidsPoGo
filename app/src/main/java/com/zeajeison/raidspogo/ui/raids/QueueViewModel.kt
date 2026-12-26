@@ -7,6 +7,7 @@ import com.zeajeison.raidspogo.data.raids.QueueBossCount
 import com.zeajeison.raidspogo.data.raids.QueueRepository
 import com.zeajeison.raidspogo.data.raids.QueueSocketEvent
 import com.zeajeison.raidspogo.data.raids.QueueTicket
+import com.zeajeison.raidspogo.data.raids.QueueTopRaid
 import com.zeajeison.raidspogo.data.raids.QueueUserStatus
 import com.zeajeison.raidspogo.data.profile.TrainerProfile
 import com.zeajeison.raidspogo.data.profile.TrainerProfileRepository
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class QueueUiState(
     val counts: Map<String, QueueBossCount> = emptyMap(),
+    val topRaids: List<QueueTopRaid> = emptyList(),
     val tickets: List<QueueTicket> = emptyList(),
     val profiles: Map<String, TrainerProfile> = emptyMap(),
     val isConnected: Boolean = false,
@@ -28,10 +30,21 @@ data class QueueUiState(
     fun countFor(bossId: String): QueueBossCount =
         counts[bossId] ?: QueueBossCount(bossId, 0, 0)
 
+    fun globalActiveTicket(): QueueTicket? =
+        tickets.firstOrNull { it.status in setOf("WAITING", "PRIORITY", "ASSIGNED") }
+
     fun activeTicketFor(bossId: String): QueueTicket? =
+        globalActiveTicket()?.takeIf { it.bossId == bossId }
+
+    fun pendingSessionTicketFor(bossId: String): QueueTicket? =
         tickets.firstOrNull {
-            it.bossId == bossId &&
-                it.status in setOf("WAITING", "PRIORITY", "ASSIGNED")
+            it.bossId == bossId && it.kind == "HOST" &&
+                it.sessionStatus in setOf("CLOSED", "COMPLETED")
+        }?.takeIf { ticket ->
+            ticket.sessionStatus == "CLOSED" || ticket.participants.any { it.hostEvaluation == null }
+        } ?: tickets.firstOrNull {
+            it.bossId == bossId && it.kind == "TRAINER" &&
+                it.sessionStatus == "COMPLETED" && !it.participantReviewSubmitted
         }
 }
 
@@ -54,6 +67,24 @@ class QueueViewModel(
         if (disposed || started) return
         started = true
         connectSocket()
+        refreshSnapshot()
+    }
+
+    fun refreshSnapshot() {
+        viewModelScope.launch {
+            runCatching { repository.getSnapshot() }
+                .onSuccess { snapshot ->
+                    _uiState.value = _uiState.value.copy(
+                        counts = snapshot.counts.associateBy { it.bossId },
+                        topRaids = snapshot.topRaids
+                    )
+                }
+                .onFailure { error ->
+                    _uiState.value = _uiState.value.copy(
+                        errorMessage = error.message ?: "No fue posible actualizar las estadísticas."
+                    )
+                }
+        }
     }
 
     fun stop() {
@@ -86,8 +117,36 @@ class QueueViewModel(
     }
 
     fun invitationSent(sessionId: String) {
-        performAction("La sesión se cerró correctamente.") {
+        performAction("La sala se cerró. Cuando termine la incursión, pulsa «Incursión completada».") {
             repository.invitationSent(sessionId)
+        }
+    }
+
+    fun completeRaid(sessionId: String) {
+        performAction("Incursión completada. Evalúa a los participantes.") {
+            repository.completeRaid(sessionId)
+        }
+    }
+
+    fun evaluateParticipant(
+        sessionId: String,
+        participantUid: String,
+        participated: Boolean,
+        reason: String?
+    ) {
+        performAction("Evaluación del participante guardada.") {
+            repository.evaluateParticipant(sessionId, participantUid, participated, reason)
+        }
+    }
+
+    fun evaluateHost(
+        sessionId: String,
+        entered: Boolean,
+        reason: String?,
+        rating: Int
+    ) {
+        performAction("Tu evaluación del anfitrión fue guardada.") {
+            repository.evaluateHost(sessionId, entered, reason, rating)
         }
     }
 
@@ -158,8 +217,12 @@ class QueueViewModel(
                 is QueueSocketEvent.Snapshot -> {
                     _uiState.value = _uiState.value.copy(
                         counts = event.counts.associateBy { it.bossId },
+                        topRaids = event.topRaids,
                         errorMessage = null
                     )
+                }
+                is QueueSocketEvent.TopRaidsUpdate -> {
+                    _uiState.value = _uiState.value.copy(topRaids = event.topRaids)
                 }
                 is QueueSocketEvent.CountUpdate -> {
                     val updated = _uiState.value.counts.toMutableMap()
@@ -177,7 +240,7 @@ class QueueViewModel(
     private fun applyUserStatus(status: QueueUserStatus) {
         _uiState.value = _uiState.value.copy(tickets = status.tickets)
         val assignedUids = status.tickets
-            .filter { it.status == "ASSIGNED" }
+            .filter { it.sessionId != null }
             .flatMap { ticket ->
                 if (ticket.kind == "HOST") ticket.participants.map { it.uid }
                 else listOfNotNull(ticket.hostUid)
