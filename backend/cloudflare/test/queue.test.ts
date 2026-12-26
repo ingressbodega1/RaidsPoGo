@@ -284,6 +284,105 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(participants[0]?.uid).toBe("priority-trainer");
   });
 
+  it("registra evaluaciones separadas, discrepancias y cuenta una incursión completada", async () => {
+    await post(stub, "review-participant", { action: "join", bossId: "mewtwo" });
+    await post(stub, "review-host", {
+      action: "host",
+      bossId: "mewtwo",
+      requiredParticipants: 1,
+    });
+
+    const hostBefore = await post(stub, "review-host", { action: "myStatus" });
+    const hostTicket = (hostBefore.body.tickets as Array<Record<string, unknown>>)
+      .find((ticket) => ticket.kind === "HOST");
+    const sessionId = String(hostTicket?.sessionId);
+
+    const closed = await post(stub, "review-host", {
+      action: "invitationSent",
+      sessionId,
+    });
+    expect(closed.body.status).toBe("CLOSED");
+
+    const completed = await post(stub, "review-host", {
+      action: "completeRaid",
+      sessionId,
+    });
+    expect(completed).toMatchObject({
+      statusCode: 200,
+      body: { status: "COMPLETED", participantsToEvaluate: 1 },
+    });
+
+    const hostEvaluation = await post(stub, "review-host", {
+      action: "evaluateParticipant",
+      sessionId,
+      participantUid: "review-participant",
+      participated: false,
+      reason: "No entró a la incursión",
+    });
+    expect(hostEvaluation).toMatchObject({
+      statusCode: 200,
+      body: { status: "SAVED", discrepancy: false },
+    });
+
+    const participantEvaluation = await post(stub, "review-participant", {
+      action: "evaluateHost",
+      sessionId,
+      entered: true,
+      reason: null,
+      rating: 10,
+    });
+    expect(participantEvaluation).toMatchObject({
+      statusCode: 200,
+      body: { status: "SAVED", discrepancy: true },
+    });
+
+    const duplicate = await post(stub, "review-participant", {
+      action: "evaluateHost",
+      sessionId,
+      entered: true,
+      reason: null,
+      rating: 10,
+    });
+    expect(duplicate.body.duplicate).toBe(true);
+
+    const records = await runInDurableObject(stub, (_instance, state) => ({
+      host: state.storage.sql.exec<{ participated: number; reason: string }>(
+        "SELECT participated,reason FROM host_participant_reviews WHERE session_id=? AND participant_uid=?",
+        sessionId,
+        "review-participant",
+      ).toArray(),
+      participant: state.storage.sql.exec<{ entered: number; rating: number }>(
+        "SELECT entered,rating FROM participant_host_reviews WHERE session_id=? AND participant_uid=?",
+        sessionId,
+        "review-participant",
+      ).toArray(),
+      discrepancies: state.storage.sql.exec<{ host_participated: number; participant_entered: number }>(
+        "SELECT host_participated,participant_entered FROM evaluation_discrepancies WHERE session_id=? AND participant_uid=?",
+        sessionId,
+        "review-participant",
+      ).toArray(),
+    }));
+    expect(records.host[0]).toMatchObject({ participated: 0, reason: "No entró a la incursión" });
+    expect(records.participant[0]).toMatchObject({ entered: 1, rating: 10 });
+    expect(records.discrepancies[0]).toMatchObject({
+      host_participated: 0,
+      participant_entered: 1,
+    });
+
+    const participantStatus = await post(stub, "review-participant", { action: "myStatus" });
+    const participantTicket = (participantStatus.body.tickets as Array<Record<string, unknown>>)[0];
+    expect(participantTicket?.sessionStatus).toBe("COMPLETED");
+    expect(participantTicket?.participantReviewSubmitted).toBe(true);
+
+    const snapshotResponse = await stub.fetch("https://queue.test/api/queue", {
+      headers: { "x-authenticated-uid": "review-host" },
+    });
+    const snapshot = await snapshotResponse.json() as {
+      topRaids: Array<{ bossId: string; completedCount: number }>;
+    };
+    expect(snapshot.topRaids[0]).toMatchObject({ bossId: "mewtwo", completedCount: 1 });
+  });
+
   it("cierra la sesión cuando el anfitrión confirma que envió la invitación", async () => {
     await post(stub, "trainer-close", { action: "join", bossId: "kyogre" });
     await post(stub, "host-close", {
