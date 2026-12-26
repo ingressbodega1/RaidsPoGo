@@ -31,7 +31,7 @@ data class QueueUiState(
         counts[bossId] ?: QueueBossCount(bossId, 0, 0)
 
     fun globalActiveTicket(): QueueTicket? =
-        tickets.firstOrNull { it.status in setOf("WAITING", "PRIORITY", "ASSIGNED") }
+        tickets.firstOrNull { it.status in setOf("WAITING", "PRIORITY", "ASSIGNED", "CLOSED") }
 
     fun activeTicketFor(bossId: String): QueueTicket? =
         globalActiveTicket()?.takeIf { it.bossId == bossId }
