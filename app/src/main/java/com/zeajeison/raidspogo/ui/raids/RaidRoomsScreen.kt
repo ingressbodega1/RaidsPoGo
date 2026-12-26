@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +50,7 @@ import com.zeajeison.raidspogo.R
 import com.zeajeison.raidspogo.data.raids.CreateRaidRoomRequest
 import com.zeajeison.raidspogo.data.raids.RaidBoss
 import com.zeajeison.raidspogo.data.raids.RaidRoom
+import com.zeajeison.raidspogo.ui.raids.QueueViewModel
 import java.text.SimpleDateFormat
 import java.text.Normalizer
 import java.time.LocalDateTime
@@ -64,17 +66,27 @@ private val RoomsGreen = Color(0xFF77D6A3)
 @Composable
 fun RaidRoomsScreen(
     catalogViewModel: RaidCatalogViewModel = viewModel(),
-    roomsViewModel: RaidRoomsViewModel = viewModel()
+    roomsViewModel: RaidRoomsViewModel = viewModel(),
+    queueViewModel: QueueViewModel = viewModel(),
+    initialShowCatalog: Boolean = false,
+    initialCategory: String? = null,
+    initialBossId: String? = null
 ) {
     val catalog by catalogViewModel.uiState.collectAsState()
     val state by roomsViewModel.uiState.collectAsState()
     var showCreateForm by remember { mutableStateOf(false) }
-    var showCatalog by remember { mutableStateOf(false) }
+    var showCatalog by remember(initialShowCatalog) { mutableStateOf(initialShowCatalog) }
+
+    LaunchedEffect(initialShowCatalog, initialCategory) {
+        if (initialShowCatalog && initialCategory != null) {
+            catalogViewModel.selectCategory(initialCategory)
+        }
+    }
 
     if (showCatalog) {
         Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
             OutlinedButton(onClick = { showCatalog = false }) { Text("Volver a salas") }
-            RaidCatalogScreen(catalogViewModel)
+            RaidCatalogScreen(catalogViewModel, queueViewModel, initialBossId)
         }
         return
     }
