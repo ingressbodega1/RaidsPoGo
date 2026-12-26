@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.AlertDialog
@@ -67,15 +68,20 @@ private val RaidGreen = Color(0xFF77D6A3)
 @Composable
 fun RaidCatalogScreen(
     catalogViewModel: RaidCatalogViewModel = viewModel(),
-    queueViewModel: QueueViewModel = viewModel()
+    queueViewModel: QueueViewModel = viewModel(),
+    initialBossId: String? = null
 ) {
     val state by catalogViewModel.uiState.collectAsState()
     val queueState by queueViewModel.uiState.collectAsState()
-    DisposableEffect(queueViewModel) {
-        queueViewModel.start()
-        onDispose { queueViewModel.stop() }
-    }
+    val listState = rememberLazyListState()
     val catalogUpdatedAt = state.updatedAt
+
+    LaunchedEffect(initialBossId, state.visibleBosses) {
+        if (initialBossId != null) {
+            val index = state.visibleBosses.indexOfFirst { it.id == initialBossId }
+            if (index >= 0) listState.animateScrollToItem(index)
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 18.dp),
@@ -204,6 +210,7 @@ fun RaidCatalogScreen(
             }
             else -> {
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
