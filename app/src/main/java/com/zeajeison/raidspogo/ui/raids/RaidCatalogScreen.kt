@@ -27,6 +27,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -55,6 +57,7 @@ import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.roundToInt
 
 private val RaidBlue = Color(0xFF477DDB)
 private val RaidSurface = Color(0xFF1B2230)
@@ -322,14 +325,16 @@ private fun QueueCardControls(
     state: QueueUiState
 ) {
     val counts = state.countFor(boss.id)
-    val ticket = state.activeTicketFor(boss.id)
+    val activeTicket = state.activeTicketFor(boss.id)
+    val sessionTicket = state.pendingSessionTicketFor(boss.id)
+    val globalActiveTicket = state.globalActiveTicket()
     var showHostDialog by remember(boss.id) { mutableStateOf(false) }
     var requestedParticipants by remember(boss.id) { mutableIntStateOf(5) }
 
     if (showHostDialog) {
         AlertDialog(
             onDismissRequest = { showHostDialog = false },
-            title = { Text("Crear sala para ${pokemonNameSpanish(boss.name)}") },
+            title = { Text("Crear sala para \${pokemonNameSpanish(boss.name)}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("¿Cuántos entrenadores adicionales necesitas?")
@@ -353,7 +358,7 @@ private fun QueueCardControls(
                         showHostDialog = false
                         viewModel.host(boss.id, requestedParticipants)
                     },
-                    enabled = !state.isLoading
+                    enabled = !state.isLoading && globalActiveTicket == null
                 ) { Text("Crear sala") }
             },
             dismissButton = {
@@ -377,7 +382,7 @@ private fun QueueCardControls(
         }
     }
 
-    if (ticket == null) {
+    if (activeTicket == null) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -385,20 +390,30 @@ private fun QueueCardControls(
             Button(
                 onClick = { viewModel.join(boss.id) },
                 modifier = Modifier.weight(1f),
-                enabled = !state.isLoading,
+                enabled = !state.isLoading && globalActiveTicket == null,
                 colors = ButtonDefaults.buttonColors(containerColor = RaidBlue),
                 shape = RoundedCornerShape(10.dp)
             ) { Text("Unirse") }
             Button(
                 onClick = { showHostDialog = true },
                 modifier = Modifier.weight(1f),
-                enabled = !state.isLoading,
+                enabled = !state.isLoading && globalActiveTicket == null,
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF278B5A)),
                 shape = RoundedCornerShape(10.dp)
             ) { Text("Crear sala") }
         }
-    } else {
-        QueueTicketPanel(ticket, state, viewModel)
+        if (globalActiveTicket != null && globalActiveTicket.bossId != boss.id) {
+            Text(
+                "Ya tienes una participación activa en otra incursión. Termínala o abandona tu turno antes de iniciar otra.",
+                color = RaidMuted,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+
+    activeTicket?.let { QueueTicketPanel(it, state, viewModel) }
+    if (activeTicket == null && sessionTicket != null) {
+        QueueTicketPanel(sessionTicket, state, viewModel)
     }
 }
 
@@ -417,8 +432,8 @@ private fun QueueTicketPanel(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            when (ticket.status) {
-                "WAITING", "PRIORITY" -> {
+            when {
+                ticket.status in setOf("WAITING", "PRIORITY") -> {
                     Text(
                         if (ticket.kind == "HOST") "Esperando entrenadores para crear tu sala."
                         else if (ticket.status == "PRIORITY") "Tienes prioridad para la próxima asignación."
@@ -432,71 +447,222 @@ private fun QueueTicketPanel(
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Cancelar solicitud") }
                 }
-                "ASSIGNED" -> {
-                    if (ticket.kind == "HOST") {
-                        Text("Tu sala fue asignada.", color = RaidGreen, fontWeight = FontWeight.Bold)
-                        ticket.hostDeadline?.let { QueueCountdown(it, "Tiempo para aceptar solicitudes") }
-                        ticket.participants.forEachIndexed { index, participant ->
-                            val profile = state.profiles[participant.uid]
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    "${index + 1}. ${profile?.nickname ?: "Cargando entrenador…"}",
-                                    color = Color.White,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                if (profile != null) {
-                                    Text("Código: ${profile.trainerCode}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
-                                }
-                                Text(
-                                    when (participant.status) {
-                                        "CONFIRMED" -> "Solicitud de amistad enviada"
-                                        "EXPIRED" -> "No confirmó a tiempo"
-                                        else -> "Pendiente de confirmación"
-                                    },
-                                    color = when (participant.status) {
-                                        "CONFIRMED" -> RaidGreen
-                                        "EXPIRED" -> Color(0xFFFFA36B)
-                                        else -> RaidMuted
-                                    },
-                                    style = MaterialTheme.typography.labelSmall
+                ticket.status == "ASSIGNED" && ticket.kind == "HOST" -> {
+                    Text("Tu sala fue asignada.", color = RaidGreen, fontWeight = FontWeight.Bold)
+                    ticket.hostDeadline?.let { QueueCountdown(it, "Tiempo para aceptar solicitudes") }
+                    ticket.participants.forEachIndexed { index, participant ->
+                        val profile = state.profiles[participant.uid]
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "\${index + 1}. \${profile?.nickname ?: "Cargando entrenador…"}",
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (profile != null) {
+                                Text("Código: \${profile.trainerCode}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text(
+                                when (participant.status) {
+                                    "CONFIRMED" -> "Solicitud de amistad enviada"
+                                    "EXPIRED" -> "No confirmó a tiempo"
+                                    else -> "Pendiente de confirmación"
+                                },
+                                color = when (participant.status) {
+                                    "CONFIRMED" -> RaidGreen
+                                    "EXPIRED" -> Color(0xFFFFA36B)
+                                    else -> RaidMuted
+                                },
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = { ticket.sessionId?.let(viewModel::invitationSent) },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !state.isLoading && ticket.sessionId != null &&
+                            (ticket.hostDeadline ?: 0L) > System.currentTimeMillis(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF278B5A)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) { Text("Invitación incursión enviada") }
+                }
+                ticket.status == "ASSIGNED" && ticket.kind == "TRAINER" -> {
+                    val host = ticket.hostUid?.let { state.profiles[it] }
+                    Text("Te asignaron a una sala.", color = RaidGreen, fontWeight = FontWeight.Bold)
+                    if (host != null) {
+                        Text("Anfitrión: \${host.nickname}", color = Color.White)
+                        Text("Código de Entrenador: \${host.trainerCode}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text("Cargando los datos del anfitrión…", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (ticket.confirmationStatus == "PENDING") {
+                        ticket.confirmDeadline?.let { QueueCountdown(it, "Tiempo para confirmar amistad") }
+                        Button(
+                            onClick = { viewModel.confirmFriendRequest(ticket.ticketId) },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !state.isLoading &&
+                                (ticket.confirmDeadline ?: 0L) > System.currentTimeMillis(),
+                            colors = ButtonDefaults.buttonColors(containerColor = RaidBlue),
+                            shape = RoundedCornerShape(10.dp)
+                        ) { Text("Ya envié la solicitud de amistad") }
+                    } else if (ticket.confirmationStatus == "CONFIRMED") {
+                        Text("Solicitud de amistad confirmada. Espera la invitación del anfitrión.", color = RaidGreen)
+                        ticket.hostDeadline?.let { QueueCountdown(it, "Tiempo restante del anfitrión") }
+                    }
+                }
+                ticket.kind == "HOST" && ticket.sessionStatus == "CLOSED" -> {
+                    Text("La sala está cerrada. Confirma cuando hayas terminado la incursión.", color = Color.White)
+                    Button(
+                        onClick = { ticket.sessionId?.let(viewModel::completeRaid) },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !state.isLoading && ticket.sessionId != null,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF278B5A)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) { Text("Incursión completada") }
+                }
+                ticket.kind == "HOST" && ticket.sessionStatus == "COMPLETED" -> {
+                    Text("Evalúa a los participantes de esta incursión.", color = RaidGreen, fontWeight = FontWeight.Bold)
+                    ticket.participants.forEach { participant ->
+                        HostParticipantEvaluationCard(ticket, participant, state, viewModel)
+                    }
+                }
+                ticket.kind == "TRAINER" && ticket.sessionStatus == "CLOSED" -> {
+                    Text("La sala se cerró. Espera a que el anfitrión confirme que la incursión se completó.", color = RaidMuted)
+                }
+                ticket.kind == "TRAINER" && ticket.sessionStatus == "COMPLETED" &&
+                    !ticket.participantReviewSubmitted -> {
+                    ParticipantHostReviewCard(ticket, state, viewModel)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HostParticipantEvaluationCard(
+    ticket: com.zeajeison.raidspogo.data.raids.QueueTicket,
+    participant: com.zeajeison.raidspogo.data.raids.QueueParticipant,
+    state: QueueUiState,
+    viewModel: QueueViewModel
+) {
+    val sessionId = ticket.sessionId ?: return
+    val reasons = listOf(
+        "Límite de pases remotos alcanzado",
+        "No envío invitación al anfitrión",
+        "No entró a la incursión",
+        "Nickname incorrecto"
+    )
+    var participated by remember(sessionId, participant.uid) { mutableStateOf(true) }
+    var reason by remember(sessionId, participant.uid) { mutableStateOf<String?>(null) }
+    val profile = state.profiles[participant.uid]
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = RaidSurface),
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(profile?.nickname ?: "Entrenador", color = Color.White, fontWeight = FontWeight.SemiBold)
+            if (participant.hostEvaluation != null) {
+                Text(
+                    if (participant.hostEvaluation.participated) "Marcado: Sí participó"
+                    else "Marcado: No participó · \${participant.hostEvaluation.reason.orEmpty()}",
+                    color = RaidGreen,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (participant.hasDiscrepancy) {
+                    Text("Discrepancia: el participante indicó una respuesta diferente.", color = Color(0xFFFFB36B), style = MaterialTheme.typography.bodySmall)
+                } else if (participant.participantEntered != null) {
+                    Text(
+                        if (participant.participantEntered) "El participante indicó que sí entró."
+                        else "El participante indicó que no entró.",
+                        color = RaidMuted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = participated, onClick = { participated = true; reason = null })
+                    Text("Sí participó", color = Color.White)
+                    RadioButton(selected = !participated, onClick = { participated = false })
+                    Text("No participó", color = Color.White)
+                }
+                if (!participated) {
+                    Text("Motivo:", color = RaidMuted, style = MaterialTheme.typography.labelSmall)
+                    reasons.chunked(2).forEach { rowReasons ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            rowReasons.forEach { item ->
+                                FilterChip(
+                                    selected = reason == item,
+                                    onClick = { reason = item },
+                                    label = { Text(item, fontSize = 10.sp) }
                                 )
                             }
                         }
-                        Button(
-                            onClick = { ticket.sessionId?.let(viewModel::invitationSent) },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !state.isLoading && ticket.sessionId != null &&
-                                (ticket.hostDeadline ?: 0L) > System.currentTimeMillis(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF278B5A)),
-                            shape = RoundedCornerShape(10.dp)
-                        ) { Text("Invitación incursión enviada") }
-                    } else {
-                        val host = ticket.hostUid?.let { state.profiles[it] }
-                        Text("Te asignaron a una sala.", color = RaidGreen, fontWeight = FontWeight.Bold)
-                        if (host != null) {
-                            Text("Anfitrión: ${host.nickname}", color = Color.White)
-                            Text("Código de Entrenador: ${host.trainerCode}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
-                        } else {
-                            Text("Cargando los datos del anfitrión…", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (ticket.confirmationStatus == "PENDING") {
-                            ticket.confirmDeadline?.let { QueueCountdown(it, "Tiempo para confirmar amistad") }
-                            Button(
-                                onClick = { viewModel.confirmFriendRequest(ticket.ticketId) },
-                                modifier = Modifier.fillMaxWidth(),
-                                enabled = !state.isLoading &&
-                                    (ticket.confirmDeadline ?: 0L) > System.currentTimeMillis(),
-                                colors = ButtonDefaults.buttonColors(containerColor = RaidBlue),
-                                shape = RoundedCornerShape(10.dp)
-                            ) { Text("Ya envié la solicitud de amistad") }
-                        } else if (ticket.confirmationStatus == "CONFIRMED") {
-                            Text("Solicitud de amistad confirmada. Espera la invitación del anfitrión.", color = RaidGreen)
-                            ticket.hostDeadline?.let { QueueCountdown(it, "Tiempo restante del anfitrión") }
-                        }
+                    }
+                }
+                Button(
+                    onClick = { viewModel.evaluateParticipant(sessionId, participant.uid, participated, if (participated) null else reason) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.isLoading && (participated || reason != null),
+                    colors = ButtonDefaults.buttonColors(containerColor = RaidBlue)
+                ) { Text("Guardar evaluación") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParticipantHostReviewCard(
+    ticket: com.zeajeison.raidspogo.data.raids.QueueTicket,
+    state: QueueUiState,
+    viewModel: QueueViewModel
+) {
+    val sessionId = ticket.sessionId ?: return
+    val reasons = listOf(
+        "Jefe de incursión incorrecto",
+        "Sala llena de jugadores remotos",
+        "No recibió invitación de unión a la incursión",
+        "Límite diario de incursiones remotas alcanzado"
+    )
+    var entered by remember(sessionId) { mutableStateOf(true) }
+    var reason by remember(sessionId) { mutableStateOf<String?>(null) }
+    var rating by remember(sessionId) { mutableIntStateOf(10) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text("¿Pudiste entrar a la incursión?", color = Color.White, fontWeight = FontWeight.SemiBold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = entered, onClick = { entered = true; reason = null })
+            Text("Sí, participé", color = Color.White)
+            RadioButton(selected = !entered, onClick = { entered = false })
+            Text("No pude entrar", color = Color.White)
+        }
+        if (!entered) {
+            Text("Selecciona el motivo:", color = RaidMuted, style = MaterialTheme.typography.labelSmall)
+            reasons.chunked(2).forEach { rowReasons ->
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    rowReasons.forEach { item ->
+                        FilterChip(
+                            selected = reason == item,
+                            onClick = { reason = item },
+                            label = { Text(item, fontSize = 10.sp) }
+                        )
                     }
                 }
             }
         }
+        Text("Califica al anfitrión", color = Color.White, fontWeight = FontWeight.SemiBold)
+        Text("$rating/10", color = RaidGreen, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Slider(
+            value = rating.toFloat(),
+            onValueChange = { rating = it.roundToInt().coerceIn(1, 10) },
+            valueRange = 1f..10f,
+            steps = 8
+        )
+        Button(
+            onClick = { viewModel.evaluateHost(sessionId, entered, if (entered) null else reason, rating) },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !state.isLoading && (entered || reason != null),
+            colors = ButtonDefaults.buttonColors(containerColor = RaidBlue)
+        ) { Text("Enviar evaluación") }
     }
 }
 
