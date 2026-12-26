@@ -594,16 +594,13 @@ private fun HostParticipantEvaluationCard(
                 }
                 if (!participated) {
                     Text("Motivo:", color = RaidMuted, style = MaterialTheme.typography.labelSmall)
-                    reasons.chunked(2).forEach { rowReasons ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            rowReasons.forEach { item ->
-                                FilterChip(
-                                    selected = reason == item,
-                                    onClick = { reason = item },
-                                    label = { Text(item, fontSize = 10.sp) }
-                                )
-                            }
-                        }
+                    reasons.forEach { item ->
+                        FilterChip(
+                            selected = reason == item,
+                            onClick = { reason = item },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(item, fontSize = 12.sp) }
+                        )
                     }
                 }
                 Button(
@@ -644,16 +641,13 @@ private fun ParticipantHostReviewCard(
         }
         if (!entered) {
             Text("Selecciona el motivo:", color = RaidMuted, style = MaterialTheme.typography.labelSmall)
-            reasons.chunked(2).forEach { rowReasons ->
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    rowReasons.forEach { item ->
-                        FilterChip(
-                            selected = reason == item,
-                            onClick = { reason = item },
-                            label = { Text(item, fontSize = 10.sp) }
-                        )
-                    }
-                }
+            reasons.forEach { item ->
+                FilterChip(
+                    selected = reason == item,
+                    onClick = { reason = item },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(item, fontSize = 12.sp) }
+                )
             }
         }
         Text("Califica al anfitrión", color = Color.White, fontWeight = FontWeight.SemiBold)
