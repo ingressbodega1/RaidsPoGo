@@ -22,11 +22,27 @@ data class QueueBossCount(
     val hostsWaiting: Int
 )
 
+data class QueueHostEvaluation(
+    val participated: Boolean,
+    val reason: String?
+)
+
 data class QueueParticipant(
     val ticketId: String,
     val uid: String,
     val status: String,
-    val confirmDeadline: Long
+    val confirmDeadline: Long,
+    val hostEvaluation: QueueHostEvaluation? = null
+)
+
+data class QueueTopRaid(
+    val bossId: String,
+    val completedCount: Int
+)
+
+data class QueueSnapshot(
+    val counts: List<QueueBossCount>,
+    val topRaids: List<QueueTopRaid>
 )
 
 data class QueueTicket(
@@ -41,14 +57,16 @@ data class QueueTicket(
     val hostUid: String? = null,
     val confirmationStatus: String? = null,
     val confirmDeadline: Long? = null,
-    val participants: List<QueueParticipant> = emptyList()
+    val participants: List<QueueParticipant> = emptyList(),
+    val participantReviewSubmitted: Boolean = false
 )
 
 data class QueueUserStatus(val tickets: List<QueueTicket>)
 
 sealed interface QueueSocketEvent {
-    data class Snapshot(val counts: List<QueueBossCount>) : QueueSocketEvent
+    data class Snapshot(val counts: List<QueueBossCount>, val topRaids: List<QueueTopRaid>) : QueueSocketEvent
     data class CountUpdate(val count: QueueBossCount) : QueueSocketEvent
+    data class TopRaidsUpdate(val topRaids: List<QueueTopRaid>) : QueueSocketEvent
     data class UserStatus(val status: QueueUserStatus) : QueueSocketEvent
     data class Connection(val connected: Boolean) : QueueSocketEvent
     data class Failure(val message: String) : QueueSocketEvent
@@ -57,7 +75,10 @@ sealed interface QueueSocketEvent {
 data class QueueActionResult(
     val ticketId: String? = null,
     val sessionId: String? = null,
-    val status: String? = null
+    val status: String? = null,
+    val discrepancy: Boolean = false,
+    val duplicate: Boolean = false,
+    val participantsToEvaluate: Int = 0
 )
 
 /**
@@ -95,6 +116,61 @@ class QueueRepository(
     suspend fun invitationSent(sessionId: String): QueueActionResult =
         post("invitationSent", mapOf("sessionId" to sessionId))
 
+    suspend fun completeRaid(sessionId: String): QueueActionResult =
+        post("completeRaid", mapOf("sessionId" to sessionId))
+
+    suspend fun evaluateParticipant(
+        sessionId: String,
+        participantUid: String,
+        participated: Boolean,
+        reason: String?
+    ): QueueActionResult = post(
+        "evaluateParticipant",
+        mapOf(
+            "sessionId" to sessionId,
+            "participantUid" to participantUid,
+            "participated" to participated,
+            "reason" to reason
+        )
+    )
+
+    suspend fun evaluateHost(
+        sessionId: String,
+        entered: Boolean,
+        reason: String?,
+        rating: Int
+    ): QueueActionResult = post(
+        "evaluateHost",
+        mapOf(
+            "sessionId" to sessionId,
+            "entered" to entered,
+            "reason" to reason,
+            "rating" to rating
+        )
+    )
+
+    suspend fun getSnapshot(): QueueSnapshot {
+        val token = firebaseToken()
+        val request = Request.Builder()
+            .url("$BASE_URL/api/queue")
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+        val response = withContext(Dispatchers.IO) {
+            client.newCall(request).execute().use { result ->
+                val text = result.body?.string().orEmpty()
+                val json = if (text.isBlank()) JSONObject() else JSONObject(text)
+                if (!result.isSuccessful) {
+                    throw IOException(json.optString("error").ifBlank {
+                        "El servidor respondió HTTP ${result.code}."
+                    })
+                }
+                json
+            }
+        }
+        return parseSnapshot(response)
+    }
+
     suspend fun leave(ticketId: String): QueueActionResult =
         post("leave", mapOf("ticketId" to ticketId))
 
@@ -120,7 +196,13 @@ class QueueRepository(
                     val data = message.optJSONObject("data") ?: JSONObject()
                     when (message.optString("type")) {
                         "snapshot" -> onEvent(
-                            QueueSocketEvent.Snapshot(parseCounts(data.optJSONArray("bosses")))
+                            QueueSocketEvent.Snapshot(
+                                parseCounts(data.optJSONArray("bosses")),
+                                parseTopRaids(data.optJSONArray("topRaids"))
+                            )
+                        )
+                        "top_raids_update" -> onEvent(
+                            QueueSocketEvent.TopRaidsUpdate(parseTopRaids(data.optJSONArray("topRaids")))
                         )
                         "count_update" -> onEvent(
                             QueueSocketEvent.CountUpdate(parseCount(data))
@@ -194,7 +276,10 @@ class QueueRepository(
     private fun parseActionResult(value: JSONObject) = QueueActionResult(
         ticketId = value.optString("ticketId").takeIf { it.isNotBlank() && it != "null" },
         sessionId = value.optString("sessionId").takeIf { it.isNotBlank() && it != "null" },
-        status = value.optString("status").takeIf { it.isNotBlank() && it != "null" }
+        status = value.optString("status").takeIf { it.isNotBlank() && it != "null" },
+        discrepancy = value.optBoolean("discrepancy"),
+        duplicate = value.optBoolean("duplicate"),
+        participantsToEvaluate = value.optInt("participantsToEvaluate")
     )
 
     private fun parseCounts(array: JSONArray?): List<QueueBossCount> {
@@ -212,6 +297,22 @@ class QueueRepository(
         hostsWaiting = value.optInt("hostsWaiting")
     )
 
+    private fun parseTopRaids(array: JSONArray?): List<QueueTopRaid> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (index in 0 until array.length()) {
+                array.optJSONObject(index)?.let {
+                    add(QueueTopRaid(it.optString("bossId"), it.optInt("completedCount")))
+                }
+            }
+        }
+    }
+
+    private fun parseSnapshot(value: JSONObject) = QueueSnapshot(
+        counts = parseCounts(value.optJSONArray("bosses")),
+        topRaids = parseTopRaids(value.optJSONArray("topRaids"))
+    )
+
     private fun parseUserStatus(value: JSONObject): QueueUserStatus {
         val array = value.optJSONArray("tickets") ?: JSONArray()
         val tickets = buildList {
@@ -221,12 +322,20 @@ class QueueRepository(
                 val participants = buildList {
                     for (participantIndex in 0 until participantsJson.length()) {
                         val participant = participantsJson.optJSONObject(participantIndex) ?: continue
+                        val hostEvaluationJson = participant.optJSONObject("hostEvaluation")
+                        val hostEvaluation = hostEvaluationJson?.let {
+                            QueueHostEvaluation(
+                                participated = it.optBoolean("participated"),
+                                reason = it.optString("reason").takeIf { reason -> reason.isNotBlank() && reason != "null" }
+                            )
+                        }
                         add(
                             QueueParticipant(
                                 ticketId = participant.optString("ticket_id"),
                                 uid = participant.optString("uid"),
                                 status = participant.optString("status"),
-                                confirmDeadline = participant.optLong("confirm_deadline")
+                                confirmDeadline = participant.optLong("confirm_deadline"),
+                                hostEvaluation = hostEvaluation
                             )
                         )
                     }
@@ -244,7 +353,8 @@ class QueueRepository(
                         hostUid = item.optString("hostUid").takeIf { it.isNotBlank() && it != "null" },
                         confirmationStatus = item.optString("confirmationStatus").takeIf { it.isNotBlank() && it != "null" },
                         confirmDeadline = item.optLong("confirmDeadline").takeIf { item.has("confirmDeadline") && !item.isNull("confirmDeadline") && it > 0 },
-                        participants = participants
+                        participants = participants,
+                        participantReviewSubmitted = item.optBoolean("participantReviewSubmitted")
                     )
                 )
             }
