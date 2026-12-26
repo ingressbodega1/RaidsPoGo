@@ -475,6 +475,11 @@ export class QueueCoordinator extends DurableObject<Env> {
           if (typeof body.sessionId !== "string") return json({ error: "Sala inválida." }, 400);
           result = this.closeByHost(uid, body.sessionId);
           break;
+        case "cancelRoom":
+          if (typeof body.sessionId !== "string") return json({ error: "Sala inválida." }, 400);
+          result = this.cancelRoom(uid, body.sessionId);
+          countsChanged = true;
+          break;
         case "completeRaid":
           if (typeof body.sessionId !== "string") return json({ error: "Sala inválida." }, 400);
           result = this.completeRaid(uid, body.sessionId);
@@ -543,6 +548,12 @@ export class QueueCoordinator extends DurableObject<Env> {
             kind: ticket.kind,
             status: ticket.status,
             requestedParticipants: ticket.requested_count,
+            queuePosition: ticket.kind === "HOST" && ticket.status === "WAITING"
+              ? this.ctx.storage.sql.exec<{ position: number }>(
+                  "SELECT COUNT(*) AS position FROM tickets WHERE boss_id=? AND kind='HOST' AND status='WAITING' AND seq<=?",
+                  ticket.boss_id, ticket.seq,
+                ).one().position
+              : null,
           };
         }
 
@@ -555,7 +566,7 @@ export class QueueCoordinator extends DurableObject<Env> {
           const participants = this.ctx.storage.sql.exec<{
             ticket_id: string; uid: string; status: string; confirm_deadline: number;
           }>(
-            "SELECT m.ticket_id,m.uid,m.status,m.confirm_deadline FROM session_members m JOIN tickets t ON t.id=m.ticket_id WHERE m.session_id=? ORDER BY t.seq ASC",
+            "SELECT m.ticket_id,m.uid,m.status,m.confirm_deadline FROM session_members m JOIN tickets t ON t.id=m.ticket_id WHERE m.session_id=? AND m.status IN ('PENDING','CONFIRMED') ORDER BY t.seq ASC",
             session.id,
           ).toArray().map((participant) => {
             const evaluation = this.ctx.storage.sql.exec<{ participated: number; reason: string | null }>(
@@ -750,10 +761,46 @@ export class QueueCoordinator extends DurableObject<Env> {
     return { status: "CONFIRMED", sessionId: member.session_id };
   }
 
+  private cancelRoom(uid: string, sessionId: string): unknown {
+    const session = this.ctx.storage.sql.exec<SessionRow>(
+      "SELECT * FROM raid_sessions WHERE id=? AND host_uid=? AND status='ACTIVE'",
+      sessionId, uid,
+    ).toArray()[0];
+    if (!session) throw new Error("La sala no está activa o no te pertenece.");
+    this.enforceDailyMutationBudget(false);
+    const members = this.ctx.storage.sql.exec<{ ticket_id: string; uid: string }>(
+      "SELECT ticket_id,uid FROM session_members WHERE session_id=?",
+      sessionId,
+    ).toArray();
+    const now = Date.now();
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "UPDATE raid_sessions SET status='CANCELLED',closed_at=? WHERE id=? AND status='ACTIVE'",
+        now, sessionId,
+      );
+      this.ctx.storage.sql.exec(
+        "UPDATE tickets SET status='CANCELLED',session_id=NULL,updated_at=? WHERE id=?",
+        now, session.host_ticket_id,
+      );
+      for (const member of members) {
+        this.ctx.storage.sql.exec(
+          "UPDATE tickets SET status='PRIORITY',session_id=NULL,updated_at=? WHERE id=?",
+          now, member.ticket_id,
+        );
+        this.markStatus(member.uid);
+      }
+      this.ctx.storage.sql.exec("DELETE FROM session_members WHERE session_id=?", sessionId);
+    });
+    this.markStatus(uid);
+    this.markBoss(session.boss_id);
+    this.matchBoss(session.boss_id, now);
+    return { status: "CANCELLED", sessionId, returnedToQueue: members.length };
+  }
+
   private closeByHost(uid: string, sessionId: string): unknown {
     const session = this.ctx.storage.sql.exec<SessionRow>(
-      "SELECT * FROM raid_sessions WHERE id=? AND host_uid=? AND status='ACTIVE' AND host_deadline>?",
-      sessionId, uid, Date.now(),
+      "SELECT * FROM raid_sessions WHERE id=? AND host_uid=? AND status='ACTIVE'",
+      sessionId, uid,
     ).toArray()[0];
     if (!session) throw new Error("La sala no está activa, el plazo terminó o no te pertenece.");
     this.enforceDailyMutationBudget(false);
@@ -1002,12 +1049,13 @@ export class QueueCoordinator extends DurableObject<Env> {
           member.ticket_id,
         );
         this.ctx.storage.sql.exec(
-          "UPDATE tickets SET status='EXPIRED',updated_at=? WHERE id=? AND status='ASSIGNED'",
+          "UPDATE tickets SET status='EXPIRED',session_id=NULL,updated_at=? WHERE id=? AND status='ASSIGNED'",
           now, member.ticket_id,
         );
+        this.ctx.storage.sql.exec("DELETE FROM session_members WHERE ticket_id=?", member.ticket_id);
       }
        const expiredHosts = this.ctx.storage.sql.exec<SessionRow>(
-        "SELECT * FROM raid_sessions WHERE status='ACTIVE' AND host_deadline<=?",
+        "SELECT * FROM raid_sessions WHERE status='ACTIVE' AND ((host_deadline>0 AND host_deadline<=?) OR (host_deadline=0 AND NOT EXISTS (SELECT 1 FROM session_members m WHERE m.session_id=raid_sessions.id AND m.status IN ('PENDING','CONFIRMED'))))",
         now,
       ).toArray();
       if (expiredHosts.length > 0) changed = true;
@@ -1044,10 +1092,7 @@ export class QueueCoordinator extends DurableObject<Env> {
             this.nextSequence(), now, member.ticket_id,
           );
         }
-        this.ctx.storage.sql.exec(
-          "UPDATE session_members SET status='EXPIRED' WHERE session_id=? AND status IN ('PENDING','CONFIRMED')",
-          session.id,
-        );
+        this.ctx.storage.sql.exec("DELETE FROM session_members WHERE session_id=?", session.id);
         this.matchBoss(session.boss_id, now);
       }
 
@@ -1063,7 +1108,7 @@ export class QueueCoordinator extends DurableObject<Env> {
 
   private snapshot(): {
     bosses: Array<{ bossId: string; trainersWaiting: number; hostsWaiting: number }>;
-    topRaids: Array<{ bossId: string; completedCount: number }>;
+    topRaids: Array<{ bossId: string; activeRoomsCount: number }>;
   } {
     const rows = this.ctx.storage.sql.exec<{
       boss_id: string; kind: string; count: number;
@@ -1077,9 +1122,9 @@ export class QueueCoordinator extends DurableObject<Env> {
       if (row.kind === "HOST") item.hostsWaiting = row.count;
       map.set(row.boss_id, item);
     }
-    const topRaids = this.ctx.storage.sql.exec<{ boss_id: string; completed_count: number }>(
-      "SELECT boss_id,COUNT(*) AS completed_count FROM raid_sessions WHERE status='COMPLETED' GROUP BY boss_id ORDER BY completed_count DESC,boss_id ASC LIMIT 3",
-    ).toArray().map((row) => ({ bossId: row.boss_id, completedCount: row.completed_count }));
+    const topRaids = this.ctx.storage.sql.exec<{ boss_id: string; active_rooms_count: number }>(
+      "SELECT boss_id,COUNT(*) AS active_rooms_count FROM raid_sessions WHERE status='ACTIVE' GROUP BY boss_id ORDER BY active_rooms_count DESC,boss_id ASC LIMIT 3",
+    ).toArray().map((row) => ({ bossId: row.boss_id, activeRoomsCount: row.active_rooms_count }));
     return { bosses: [...map.values()], topRaids };
   }
 
