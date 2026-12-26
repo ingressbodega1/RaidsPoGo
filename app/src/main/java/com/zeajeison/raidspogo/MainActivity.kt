@@ -205,7 +205,7 @@ private fun PantallaInicioRaids(
 ) {
     val context = LocalContext.current
     val rankedBosses = topRaids.mapNotNull { item ->
-        bosses.firstOrNull { it.id == item.bossId }?.let { boss -> boss to item.completedCount }
+        bosses.firstOrNull { it.id == item.bossId }?.let { boss -> boss to item.activeRoomsCount }
     }
 
     Column(
@@ -237,7 +237,7 @@ private fun PantallaInicioRaids(
 
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                text = "Top 3 · Incursiones más realizadas",
+                text = "Top 3 · Salas abiertas",
                 color = Color.White,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold
@@ -249,7 +249,7 @@ private fun PantallaInicioRaids(
                     colors = CardDefaults.cardColors(containerColor = SuperficieRaids)
                 ) {
                     Text(
-                        "Todavía no hay incursiones completadas para mostrar en el ranking.",
+                        "Todavía no hay salas abiertas para mostrar en el ranking.",
                         modifier = Modifier.padding(16.dp),
                         color = TextoSecundario,
                         style = MaterialTheme.typography.bodySmall
@@ -259,7 +259,7 @@ private fun PantallaInicioRaids(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     itemsIndexed(rankedBosses, key = { _, item -> item.first.id }) { index, item ->
                         val boss = item.first
-                        val completedCount = item.second
+                        val activeRoomsCount = item.second
                         val bitmap = remember(boss.id, boss.name, boss.isShadow, boss.isSuperMega) {
                             loadPokemonImage(context, boss)
                         }
@@ -303,7 +303,7 @@ private fun PantallaInicioRaids(
                                     maxLines = 1
                                 )
                                 Text(
-                                    "$completedCount realizadas",
+                                    "$activeRoomsCount salas abiertas",
                                     color = TextoSecundario,
                                     style = MaterialTheme.typography.labelSmall
                                 )
