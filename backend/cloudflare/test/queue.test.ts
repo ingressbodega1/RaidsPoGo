@@ -198,6 +198,12 @@ describe("Coordinador de colas Raids PoGo", () => {
     const after = await post(stub, "late-trainer", { action: "myStatus" });
     const afterTickets = after.body.tickets as Array<Record<string, unknown>>;
     expect(afterTickets[0]?.status).toBe("EXPIRED");
+    expect(afterTickets[0]?.sessionId).toBeUndefined();
+
+    const hostAfterExpiry = await post(stub, "host-late", { action: "myStatus" });
+    const hostTicketAfterExpiry = (hostAfterExpiry.body.tickets as Array<Record<string, unknown>>)
+      .find((item) => item.kind === "HOST");
+    expect(hostTicketAfterExpiry?.participants).toEqual([]);
 
     const retry = await post(stub, "late-trainer", {
       action: "confirmFriendRequest",
