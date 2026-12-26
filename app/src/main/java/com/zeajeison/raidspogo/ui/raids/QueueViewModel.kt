@@ -305,6 +305,7 @@ class QueueViewModel(
         connectionGeneration++
         connectJob?.cancel()
         reconnectJob?.cancel()
+        statusRefreshJob?.cancel()
         repository.disconnect(socket)
         socket = null
         super.onCleared()
