@@ -486,6 +486,7 @@ export class QueueCoordinator extends DurableObject<Env> {
         case "invitationSent":
           if (typeof body.sessionId !== "string") return json({ error: "Sala inválida." }, 400);
           result = this.closeByHost(uid, body.sessionId);
+          countsChanged = true;
           break;
         case "cancelRoom":
           if (typeof body.sessionId !== "string") return json({ error: "Sala inválida." }, 400);
