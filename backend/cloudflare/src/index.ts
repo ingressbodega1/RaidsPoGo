@@ -794,15 +794,27 @@ export class QueueCoordinator extends DurableObject<Env> {
       throw new Error("Primero debes pulsar «Invitación incursión enviada» para cerrar la sala.");
     }
     this.enforceDailyMutationBudget(false);
-    const members = this.ctx.storage.sql.exec<{ uid: string }>(
-      "SELECT uid FROM session_members WHERE session_id=?",
+    const members = this.ctx.storage.sql.exec<{ ticket_id: string; uid: string }>(
+      "SELECT ticket_id,uid FROM session_members WHERE session_id=?",
       sessionId,
     ).toArray();
     const now = Date.now();
-    this.ctx.storage.sql.exec(
-      "UPDATE raid_sessions SET status='COMPLETED',completed_at=? WHERE id=? AND status='CLOSED'",
-      now, sessionId,
-    );
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "UPDATE raid_sessions SET status='COMPLETED',completed_at=? WHERE id=? AND status='CLOSED'",
+        now, sessionId,
+      );
+      this.ctx.storage.sql.exec(
+        "UPDATE tickets SET status='COMPLETED',updated_at=? WHERE id=? AND uid=?",
+        now, session.host_ticket_id, uid,
+      );
+      for (const member of members) {
+        this.ctx.storage.sql.exec(
+          "UPDATE tickets SET status='COMPLETED',updated_at=? WHERE id=? AND uid=?",
+          now, member.ticket_id, member.uid,
+        );
+      }
+    });
     this.markStatus(uid);
     for (const member of members) this.markStatus(member.uid);
     return { status: "COMPLETED", sessionId, participantsToEvaluate: members.length };
