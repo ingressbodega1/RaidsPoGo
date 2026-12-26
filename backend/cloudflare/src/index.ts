@@ -46,8 +46,9 @@ const MAX_BODY_BYTES = 4_096;
 const MAX_BOSS_ID_LENGTH = 160;
 const MAX_ACTIVE_TICKETS_PER_USER = 20;
 const MAX_WEBSOCKETS_PER_USER = 2;
-const TRAINER_CONFIRM_MS = 60_000;
+const TRAINER_CONFIRM_MS = 120_000;
 const HOST_DEADLINE_MS = 180_000;
+const HOST_QUEUE_MAX_MS = 60 * 60_000;
 const MAX_DAILY_NEW_TICKETS = 10_000;
 const MAX_DAILY_TRACKED_MUTATIONS = 19_000;
 const MAX_DAILY_NEW_MUTATIONS = 12_000;
@@ -467,7 +468,7 @@ export class QueueCoordinator extends DurableObject<Env> {
           }
           const weather = typeof body.weather === "string" ? body.weather : "SIN_CLIMA";
           const gymTeam = typeof body.gymTeam === "string" ? body.gymTeam : "NEUTRAL";
-          if (!["SIN_CLIMA","SOLEADO","PARCIAL_NUBLADO","NUBLADO","LLUVIOSO","VIENTO","NIEVE","NIEBLA"].includes(weather)) {
+          if (!["SOLEADO","PARCIAL_NUBLADO","NUBLADO","LLUVIOSO","VIENTO","NIEVE","NIEBLA"].includes(weather)) {
             return json({ error: "Selecciona un clima válido." }, 400);
           }
           if (!["NEUTRAL","INSTINCT","VALOR","MYSTIC"].includes(gymTeam)) {
@@ -567,6 +568,7 @@ export class QueueCoordinator extends DurableObject<Env> {
                   ticket.boss_id, ticket.seq,
                 ).one().position
               : null,
+            hostQueueDeadline: ticket.kind === "HOST" ? Number(ticket.created_at) + HOST_QUEUE_MAX_MS : null,
           };
         }
 
@@ -612,6 +614,7 @@ export class QueueCoordinator extends DurableObject<Env> {
             sessionId: session.id,
             sessionStatus: session.status,
             hostDeadline: session.host_deadline,
+            hostQueueDeadline: session.created_at + HOST_QUEUE_MAX_MS,
             requestedParticipants: session.requested_count,
             weather: ticket.weather ?? "SIN_CLIMA",
             gymTeam: ticket.gym_team ?? "NEUTRAL",
@@ -638,6 +641,7 @@ export class QueueCoordinator extends DurableObject<Env> {
           sessionStatus: session?.status ?? "UNKNOWN",
           hostUid: session?.host_uid ?? null,
           hostDeadline: session?.host_deadline ?? null,
+          hostQueueDeadline: session ? session.created_at + HOST_QUEUE_MAX_MS : null,
           weather: session ? this.ctx.storage.sql.exec<{ weather: string }>(
             "SELECT weather FROM tickets WHERE id=?",
             session.host_ticket_id,
@@ -1048,7 +1052,28 @@ export class QueueCoordinator extends DurableObject<Env> {
       ticketId, uid,
     ).toArray()[0];
     if (!ticket) throw new Error("No se encontró tu solicitud.");
-    if (ticket.status === "ASSIGNED") throw new Error("No puedes abandonar una asignación activa.");
+    if (ticket.status === "ASSIGNED" && ticket.kind === "TRAINER" && ticket.session_id) {
+      const session = this.ctx.storage.sql.exec<SessionRow>(
+        "SELECT * FROM raid_sessions WHERE id=? AND status='ACTIVE'",
+        ticket.session_id,
+      ).toArray()[0];
+      if (!session) throw new Error("La sala ya no está activa.");
+      this.enforceDailyMutationBudget(false);
+      const now = Date.now();
+      this.ctx.storage.sql.exec(
+        "UPDATE tickets SET status='CANCELLED',session_id=NULL,updated_at=? WHERE id=?",
+        now, ticketId,
+      );
+      this.ctx.storage.sql.exec(
+        "DELETE FROM session_members WHERE session_id=? AND ticket_id=?",
+        session.id, ticketId,
+      );
+      this.markStatus(uid);
+      this.markStatus(session.host_uid);
+      this.markBoss(ticket.boss_id);
+      this.matchBoss(ticket.boss_id, now);
+      return { status: "CANCELLED", leftRoom: true };
+    }
     if (!["WAITING", "PRIORITY"].includes(ticket.status)) {
       return { status: ticket.status, duplicate: true };
     }
@@ -1133,9 +1158,22 @@ export class QueueCoordinator extends DurableObject<Env> {
         this.ctx.storage.sql.exec("DELETE FROM session_members WHERE ticket_id=?", member.ticket_id);
         if (session) this.matchBoss(session.boss_id, now);
       }
-       const expiredHosts = this.ctx.storage.sql.exec<SessionRow>(
-        "SELECT * FROM raid_sessions WHERE status='ACTIVE' AND ((host_deadline>0 AND host_deadline<=?) OR (host_deadline=0 AND NOT EXISTS (SELECT 1 FROM session_members m WHERE m.session_id=raid_sessions.id AND m.status IN ('PENDING','CONFIRMED'))))",
-        now,
+       const expiredWaitingHosts = this.ctx.storage.sql.exec<TicketRow>(
+        "SELECT * FROM tickets WHERE kind='HOST' AND status='WAITING' AND created_at+?<=?",
+        HOST_QUEUE_MAX_MS, now,
+      ).toArray();
+      if (expiredWaitingHosts.length > 0) changed = true;
+      for (const host of expiredWaitingHosts) {
+        this.ctx.storage.sql.exec(
+          "UPDATE tickets SET status='EXPIRED',updated_at=? WHERE id=? AND status='WAITING'",
+          now, host.id,
+        );
+        this.markStatus(host.uid);
+        this.markBoss(host.boss_id);
+      }
+      const expiredHosts = this.ctx.storage.sql.exec<SessionRow>(
+        "SELECT * FROM raid_sessions WHERE status='ACTIVE' AND ((host_deadline>0 AND host_deadline<=?) OR created_at+?<=?)",
+        now, HOST_QUEUE_MAX_MS, now,
       ).toArray();
       if (expiredHosts.length > 0) changed = true;
       for (const session of expiredHosts) {
@@ -1323,7 +1361,8 @@ export class QueueCoordinator extends DurableObject<Env> {
 
   private async scheduleNextAlarm(): Promise<void> {
     const row = this.ctx.storage.sql.exec<{ next_at: number | null }>(
-      "SELECT MIN(value) AS next_at FROM (SELECT MIN(confirm_deadline) AS value FROM session_members WHERE status='PENDING' UNION ALL SELECT MIN(host_deadline) AS value FROM raid_sessions WHERE status='ACTIVE' AND host_deadline>0)",
+      "SELECT MIN(value) AS next_at FROM (SELECT MIN(confirm_deadline) AS value FROM session_members WHERE status='PENDING' UNION ALL SELECT MIN(host_deadline) AS value FROM raid_sessions WHERE status='ACTIVE' AND host_deadline>0 UNION ALL SELECT MIN(created_at+?) AS value FROM tickets WHERE kind='HOST' AND status='WAITING' UNION ALL SELECT MIN(created_at+?) AS value FROM raid_sessions WHERE status='ACTIVE')",
+      HOST_QUEUE_MAX_MS, HOST_QUEUE_MAX_MS,
     ).one();
     const nextAt = row.next_at;
     const current = await this.ctx.storage.getAlarm();
