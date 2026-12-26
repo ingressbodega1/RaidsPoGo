@@ -51,7 +51,10 @@ describe("Coordinador de colas Raids PoGo", () => {
       bossId: "lugia",
       requiredParticipants: 3,
     });
-    expect(hostWaiting.body.status).toBe("WAITING");
+    expect(hostWaiting.body.status).toBe("ASSIGNED");
+    const initialHostTicket = (await post(stub, "host-1", { action: "myStatus" })).body.tickets as Array<Record<string, unknown>>;
+    const initialRoom = initialHostTicket.find((ticket) => ticket.kind === "HOST");
+    expect((initialRoom?.participants as unknown[])).toHaveLength(2);
 
     await post(stub, "trainer-3", { action: "join", bossId: "lugia" });
     const hostStatus = await post(stub, "host-1", { action: "myStatus" });
