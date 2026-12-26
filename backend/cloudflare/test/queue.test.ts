@@ -233,15 +233,21 @@ describe("Coordinador de colas Raids PoGo", () => {
       ).toArray();
     });
     expect(beforeConfirmation[0]?.session_status).toBe("ACTIVE");
-    expect(beforeConfirmation[0]?.host_deadline).toBeGreaterThan(Date.now());
+    expect(beforeConfirmation[0]?.host_deadline).toBe(0);
     expect(beforeConfirmation[0]?.member_status).toBe("PENDING");
     expect(beforeConfirmation[0]?.confirm_deadline).toBeGreaterThan(Date.now());
     const confirmation = await post(stub, "priority-trainer", {
       action: "confirmFriendRequest",
       ticketId: participantTicket?.ticketId,
     });
-    expect(confirmation).toMatchObject({ statusCode: 200, body: { status: 'CONFIRMED' } });
+    expect(confirmation).toMatchObject({ statusCode: 200, body: { status: "CONFIRMED" } });
     expect(confirmation.body.status).toBe("CONFIRMED");
+    const deadlineAfterConfirmation = await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec<{ host_deadline: number }>(
+        "SELECT host_deadline FROM raid_sessions WHERE host_uid='host-old'",
+      ).one().host_deadline,
+    );
+    expect(deadlineAfterConfirmation).toBeGreaterThan(Date.now() + 179_000);
 
     await runInDurableObject(stub, (instance, state) => {
       const session = state.storage.sql.exec<{ id: string }>(
@@ -401,9 +407,65 @@ describe("Coordinador de colas Raids PoGo", () => {
       headers: { "x-authenticated-uid": "review-host" },
     });
     const snapshot = await snapshotResponse.json() as {
-      topRaids: Array<{ bossId: string; completedCount: number }>;
+      topRaids: Array<{ bossId: string; activeRoomsCount: number }>;
     };
-    expect(snapshot.topRaids[0]).toMatchObject({ bossId: "mewtwo", completedCount: 1 });
+    expect(snapshot.topRaids).toEqual([]);
+  });
+
+  it("asigna en cuanto hay un primer entrenador y completa la sala progresivamente", async () => {
+    await post(stub, "host-partial", {
+      action: "host", bossId: "lugia-partial", requiredParticipants: 3,
+      weather: "VIENTO", gymTeam: "VALOR",
+    });
+    const waiting = await post(stub, "host-partial", { action: "myStatus" });
+    const waitingTicket = (waiting.body.tickets as Array<Record<string, unknown>>)[0];
+    expect(waitingTicket?.status).toBe("WAITING");
+    expect(waitingTicket?.queuePosition).toBe(1);
+
+    await post(stub, "first-partial-trainer", { action: "join", bossId: "lugia-partial" });
+    const hostAfterFirst = await post(stub, "host-partial", { action: "myStatus" });
+    const hostTicket = (hostAfterFirst.body.tickets as Array<Record<string, unknown>>)
+      .find((ticket) => ticket.kind === "HOST");
+    expect(hostTicket?.status).toBe("ASSIGNED");
+    expect((hostTicket?.participants as unknown[])).toHaveLength(1);
+    expect(hostTicket?.weather).toBe("VIENTO");
+    expect(hostTicket?.gymTeam).toBe("VALOR");
+
+    const trainerStatus = await post(stub, "second-partial-trainer", { action: "join", bossId: "lugia-partial" });
+    expect(trainerStatus.body.status).toBe("ASSIGNED");
+    const updatedHost = await post(stub, "host-partial", { action: "myStatus" });
+    const updatedTicket = (updatedHost.body.tickets as Array<Record<string, unknown>>)
+      .find((ticket) => ticket.kind === "HOST");
+    expect((updatedTicket?.participants as unknown[])).toHaveLength(2);
+
+    const snapshot = await (await stub.fetch("https://queue.test/api/queue", {
+      headers: { "x-authenticated-uid": "host-partial" },
+    })).json() as { topRaids: Array<{ bossId: string; activeRoomsCount: number }> };
+    expect(snapshot.topRaids[0]).toMatchObject({ bossId: "lugia-partial", activeRoomsCount: 1 });
+  });
+
+  it("al cancelar el anfitrión devuelve los participantes a prioridad sin perder su ticket", async () => {
+    const joined = await post(stub, "cancel-participant", { action: "join", bossId: "rayquaza-cancel" });
+    await post(stub, "cancel-host", {
+      action: "host", bossId: "rayquaza-cancel", requiredParticipants: 2,
+    });
+    const before = await post(stub, "cancel-participant", { action: "myStatus" });
+    const participantTicket = (before.body.tickets as Array<Record<string, unknown>>)[0];
+    expect(participantTicket?.status).toBe("ASSIGNED");
+
+    const hostStatus = await post(stub, "cancel-host", { action: "myStatus" });
+    const hostTicket = (hostStatus.body.tickets as Array<Record<string, unknown>>)
+      .find((ticket) => ticket.kind === "HOST");
+    const cancelled = await post(stub, "cancel-host", {
+      action: "cancelRoom", sessionId: hostTicket?.sessionId,
+    });
+    expect(cancelled.body.status).toBe("CANCELLED");
+
+    const after = await post(stub, "cancel-participant", { action: "myStatus" });
+    const returnedTicket = (after.body.tickets as Array<Record<string, unknown>>)[0];
+    expect(returnedTicket?.ticketId).toBe(joined.body.ticketId);
+    expect(returnedTicket?.status).toBe("PRIORITY");
+    expect(returnedTicket?.sessionId).toBeUndefined();
   });
 
   it("cierra la sesión cuando el anfitrión confirma que envió la invitación", async () => {
