@@ -242,12 +242,12 @@ class QueueRepository(
 
     private suspend fun post(
         action: String,
-        fields: Map<String, Any>
+        fields: Map<String, Any?>
     ): QueueActionResult = parseActionResult(postRaw(action, fields))
 
     private suspend fun postRaw(
         action: String,
-        fields: Map<String, Any>
+        fields: Map<String, Any?>
     ): JSONObject {
         val token = firebaseToken()
         val payload = JSONObject().put("action", action)
