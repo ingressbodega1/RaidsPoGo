@@ -3,6 +3,20 @@ package com.zeajeison.raidspogo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import com.zeajeison.raidspogo.data.raids.RaidBoss
+import com.zeajeison.raidspogo.data.raids.QueueTopRaid
+import com.zeajeison.raidspogo.ui.raids.QueueViewModel
+import com.zeajeison.raidspogo.ui.raids.RaidCatalogViewModel
+import com.zeajeison.raidspogo.ui.raids.loadPokemonImage
+import com.zeajeison.raidspogo.ui.raids.pokemonNameSpanish
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -98,6 +112,19 @@ private fun PantallaPrincipal(
     alCerrarSesion: () -> Unit
 ) {
     var seccionSeleccionada by remember { mutableIntStateOf(0) }
+    var abrirCatalogoDirecto by remember { mutableStateOf(false) }
+    var categoriaInicial by remember { mutableStateOf<String?>(null) }
+    var jefeInicial by remember { mutableStateOf<String?>(null) }
+
+    val queueViewModel: QueueViewModel = viewModel()
+    val catalogViewModel: RaidCatalogViewModel = viewModel()
+    val queueState by queueViewModel.uiState.collectAsState()
+    val catalogState by catalogViewModel.uiState.collectAsState()
+
+    DisposableEffect(queueViewModel) {
+        queueViewModel.start()
+        onDispose { queueViewModel.stop() }
+    }
 
     val secciones = listOf("Inicio", "Incursiones", "Colas", "Perfil")
     val iconos = listOf(
@@ -114,7 +141,14 @@ private fun PantallaPrincipal(
                 secciones.forEachIndexed { indice, titulo ->
                     NavigationBarItem(
                         selected = seccionSeleccionada == indice,
-                        onClick = { seccionSeleccionada = indice },
+                        onClick = {
+                            seccionSeleccionada = indice
+                            if (indice == 1) {
+                                abrirCatalogoDirecto = false
+                                categoriaInicial = null
+                                jefeInicial = null
+                            }
+                        },
                         icon = {
                             androidx.compose.material3.Icon(
                                 iconos[indice],
@@ -135,14 +169,26 @@ private fun PantallaPrincipal(
         ) {
             when (seccionSeleccionada) {
                 0 -> PantallaInicioRaids(
-                    alCrearIncursion = { seccionSeleccionada = 1 },
-                    alVerColas = { seccionSeleccionada = 2 }
+                    bosses = catalogState.bosses,
+                    topRaids = queueState.topRaids,
+                    onTopRaidSelected = { boss ->
+                        categoriaInicial = boss.category
+                        jefeInicial = boss.id
+                        abrirCatalogoDirecto = true
+                        seccionSeleccionada = 1
+                    }
                 )
-                1 -> RaidRoomsScreen()
+                1 -> RaidRoomsScreen(
+                    catalogViewModel = catalogViewModel,
+                    queueViewModel = queueViewModel,
+                    initialShowCatalog = abrirCatalogoDirecto,
+                    initialCategory = categoriaInicial,
+                    initialBossId = jefeInicial
+                )
                 2 -> PantallaSeccion(
                     titulo = "Colas de espera",
                     descripcion = "Consulta tu posición como entrenador remoto o administra las solicitudes de tu sala.",
-                    detalle = "Próximo módulo: asignación automática de plazas."
+                    detalle = "Las colas se actualizan en tiempo real desde las tarjetas de jefes."
                 )
                 else -> TrainerProfileScreen(correo, alCerrarSesion)
             }
@@ -152,9 +198,15 @@ private fun PantallaPrincipal(
 
 @Composable
 private fun PantallaInicioRaids(
-    alCrearIncursion: () -> Unit,
-    alVerColas: () -> Unit
+    bosses: List<RaidBoss>,
+    topRaids: List<QueueTopRaid>,
+    onTopRaidSelected: (RaidBoss) -> Unit
 ) {
+    val context = LocalContext.current
+    val rankedBosses = topRaids.mapNotNull { item ->
+        bosses.firstOrNull { it.id == item.bossId }?.let { boss -> boss to item.completedCount }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -182,39 +234,81 @@ private fun PantallaInicioRaids(
             )
         }
 
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = SuperficieRaids)
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = "¿Qué quieres hacer?",
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Button(
-                    onClick = alCrearIncursion,
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Top 3 · Incursiones más realizadas",
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (rankedBosses.isEmpty()) {
+                Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = AzulRaids),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = SuperficieRaids)
                 ) {
-                    Text("Crear una incursión")
+                    Text(
+                        "Todavía no hay incursiones completadas para mostrar en el ranking.",
+                        modifier = Modifier.padding(16.dp),
+                        color = TextoSecundario,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
-                Button(
-                    onClick = alVerColas,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF303B50),
-                        contentColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Ver colas de espera")
+            } else {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    itemsIndexed(rankedBosses, key = { _, item -> item.first.id }) { index, item ->
+                        val boss = item.first
+                        val completedCount = item.second
+                        val bitmap = remember(boss.id, boss.name, boss.isShadow, boss.isSuperMega) {
+                            loadPokemonImage(context, boss)
+                        }
+                        Card(
+                            modifier = Modifier
+                                .size(width = 142.dp, height = 190.dp)
+                                .clickable { onTopRaidSelected(boss) },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = SuperficieRaids)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    when (index) {
+                                        0 -> "🥇 1.º"
+                                        1 -> "🥈 2.º"
+                                        else -> "🥉 3.º"
+                                    },
+                                    color = TextoSecundario,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (bitmap != null) {
+                                    Image(
+                                        bitmap = bitmap.asImageBitmap(),
+                                        contentDescription = pokemonNameSpanish(boss.name),
+                                        modifier = Modifier.size(82.dp),
+                                        contentScale = ContentScale.Fit
+                                    )
+                                }
+                                Text(
+                                    pokemonNameSpanish(boss.name),
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    "$completedCount realizadas",
+                                    color = RaidMuted,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -225,9 +319,9 @@ private fun PantallaInicioRaids(
             fontSize = 18.sp,
             fontWeight = FontWeight.SemiBold
         )
-        FilaInformativa("1", "Crea una sala o busca una incursión.")
-        FilaInformativa("2", "Organiza las solicitudes en una cola ordenada.")
-        FilaInformativa("3", "Recibe tu turno y confirma tu participación.")
+        FilaInformativa("1", "Selecciona un jefe de incursión.")
+        FilaInformativa("2", "Únete a una cola o crea una sala.")
+        FilaInformativa("3", "Confirma tu participación y evalúa la experiencia.")
         Spacer(modifier = Modifier.weight(1f))
         Text(
             text = "Versión 1.0.0 · Autenticación Firebase",
