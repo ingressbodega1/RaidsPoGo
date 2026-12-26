@@ -482,8 +482,9 @@ private fun QueueTicketPanel(
                     ticket.participants.forEachIndexed { index, participant ->
                         val profile = state.profiles[participant.uid]
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            val trainerName = profile?.nickname ?: "Cargando entrenador…"
                             Text(
-                                "${index + 1}. ${profile?.nickname ?: "Cargando entrenador…"}",
+                                "${index + 1}. $trainerName",
                                 color = Color.White,
                                 fontWeight = FontWeight.SemiBold
                             )
