@@ -1185,7 +1185,7 @@ export class QueueCoordinator extends DurableObject<Env> {
       map.set(row.boss_id, item);
     }
     const topRaids = this.ctx.storage.sql.exec<{ boss_id: string; active_rooms_count: number }>(
-      "SELECT boss_id,COUNT(*) AS active_rooms_count FROM raid_sessions WHERE status='ACTIVE' GROUP BY boss_id ORDER BY active_rooms_count DESC,boss_id ASC LIMIT 3",
+      "SELECT boss_id,COUNT(*) AS active_rooms_count FROM tickets WHERE kind='HOST' AND status IN ('WAITING','ASSIGNED') GROUP BY boss_id ORDER BY active_rooms_count DESC,boss_id ASC LIMIT 3",
     ).toArray().map((row) => ({ bossId: row.boss_id, activeRoomsCount: row.active_rooms_count }));
     return { bosses: [...map.values()], topRaids };
   }
