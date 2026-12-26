@@ -516,4 +516,48 @@ describe("Coordinador de colas Raids PoGo", () => {
     const trainerTickets = after.body.tickets as Array<Record<string, unknown>>;
     expect(trainerTickets[0]?.status).toBe("CLOSED");
   });
+  it("inicia los 180 segundos solo cuando todos los participantes asignados confirman", async () => {
+    await post(stub, "all-confirm-host", {
+      action: "host", bossId: "all-confirm-boss", requiredParticipants: 2,
+    });
+    await post(stub, "all-confirm-one", { action: "join", bossId: "all-confirm-boss" });
+    await post(stub, "all-confirm-two", { action: "join", bossId: "all-confirm-boss" });
+
+    const hostBefore = await post(stub, "all-confirm-host", { action: "myStatus" });
+    const hostTicket = (hostBefore.body.tickets as Array<Record<string, unknown>>)
+      .find((ticket) => ticket.kind === "HOST");
+    expect(hostTicket?.status).toBe("ASSIGNED");
+    expect((hostTicket?.participants as unknown[])).toHaveLength(2);
+    expect(hostTicket?.hostDeadline).toBe(0);
+
+    const firstStatus = await post(stub, "all-confirm-one", { action: "myStatus" });
+    const firstTicket = (firstStatus.body.tickets as Array<Record<string, unknown>>)[0];
+    const firstConfirmation = await post(stub, "all-confirm-one", {
+      action: "confirmFriendRequest", ticketId: firstTicket?.ticketId,
+    });
+    expect(firstConfirmation).toMatchObject({
+      statusCode: 200,
+      body: { status: "CONFIRMED", hostDeadline: 0, waitingForOtherConfirmations: true },
+    });
+
+    const hostAfterFirst = await post(stub, "all-confirm-host", { action: "myStatus" });
+    const hostAfterFirstTicket = (hostAfterFirst.body.tickets as Array<Record<string, unknown>>)
+      .find((ticket) => ticket.kind === "HOST");
+    expect(hostAfterFirstTicket?.hostDeadline).toBe(0);
+
+    const secondStatus = await post(stub, "all-confirm-two", { action: "myStatus" });
+    const secondTicket = (secondStatus.body.tickets as Array<Record<string, unknown>>)[0];
+    const secondConfirmation = await post(stub, "all-confirm-two", {
+      action: "confirmFriendRequest", ticketId: secondTicket?.ticketId,
+    });
+    expect(secondConfirmation.statusCode).toBe(200);
+    expect(secondConfirmation.body.waitingForOtherConfirmations).toBe(false);
+    expect(secondConfirmation.body.hostDeadline).toBeGreaterThan(Date.now() + 179_000);
+
+    const hostAfterAll = await post(stub, "all-confirm-host", { action: "myStatus" });
+    const hostAfterAllTicket = (hostAfterAll.body.tickets as Array<Record<string, unknown>>)
+      .find((ticket) => ticket.kind === "HOST");
+    expect(hostAfterAllTicket?.hostDeadline).toBeGreaterThan(Date.now() + 179_000);
+  });
+
 });
