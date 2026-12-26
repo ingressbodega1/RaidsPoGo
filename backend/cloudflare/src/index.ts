@@ -39,6 +39,7 @@ interface SessionRow {
   requested_count: number;
   status: string;
   host_deadline: number;
+  completed_at?: number | null;
 }
 
 const MAX_BODY_BYTES = 4_096;
@@ -50,6 +51,18 @@ const HOST_DEADLINE_MS = 120_000;
 const MAX_DAILY_NEW_TICKETS = 10_000;
 const MAX_DAILY_TRACKED_MUTATIONS = 19_000;
 const MAX_DAILY_NEW_MUTATIONS = 12_000;
+const HOST_NON_PARTICIPATION_REASONS = [
+  "Límite de pases remotos alcanzado",
+  "No envío invitación al anfitrión",
+  "No entró a la incursión",
+  "Nickname incorrecto",
+] as const;
+const PARTICIPANT_NON_ENTRY_REASONS = [
+  "Jefe de incursión incorrecto",
+  "Sala llena de jugadores remotos",
+  "No recibió invitación de unión a la incursión",
+  "Límite diario de incursiones remotas alcanzado",
+] as const;
 
 let cachedKeys: { expiresAt: number; keys: FirebaseJwk[] } | null = null;
 const trainerProfileCache = new Map<string, number>();
@@ -302,6 +315,34 @@ export class QueueCoordinator extends DurableObject<Env> {
         ON session_members(status, confirm_deadline);
       CREATE INDEX IF NOT EXISTS idx_members_ticket
         ON session_members(ticket_id, uid, status);
+      CREATE TABLE IF NOT EXISTS host_participant_reviews (
+        session_id TEXT NOT NULL,
+        participant_uid TEXT NOT NULL,
+        host_uid TEXT NOT NULL,
+        participated INTEGER NOT NULL CHECK(participated IN (0,1)),
+        reason TEXT,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY(session_id, participant_uid)
+      );
+      CREATE TABLE IF NOT EXISTS participant_host_reviews (
+        session_id TEXT NOT NULL,
+        participant_uid TEXT NOT NULL,
+        host_uid TEXT NOT NULL,
+        entered INTEGER NOT NULL CHECK(entered IN (0,1)),
+        reason TEXT,
+        rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 10),
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY(session_id, participant_uid)
+      );
+      CREATE TABLE IF NOT EXISTS evaluation_discrepancies (
+        session_id TEXT NOT NULL,
+        participant_uid TEXT NOT NULL,
+        host_participated INTEGER NOT NULL,
+        participant_entered INTEGER NOT NULL,
+        detected_at INTEGER NOT NULL,
+        PRIMARY KEY(session_id, participant_uid)
+      );
+
       CREATE TABLE IF NOT EXISTS daily_usage (
         day TEXT PRIMARY KEY,
         new_tickets INTEGER NOT NULL DEFAULT 0,
@@ -412,6 +453,26 @@ export class QueueCoordinator extends DurableObject<Env> {
           if (typeof body.sessionId !== "string") return json({ error: "Sala inválida." }, 400);
           result = this.closeByHost(uid, body.sessionId);
           break;
+        case "completeRaid":
+          if (typeof body.sessionId !== "string") return json({ error: "Sala inválida." }, 400);
+          result = this.completeRaid(uid, body.sessionId);
+          break;
+        case "evaluateParticipant":
+          if (typeof body.sessionId !== "string" || typeof body.participantUid !== "string" ||
+              typeof body.participated !== "boolean") return json({ error: "Evaluación del participante inválida." }, 400);
+          if (body.reason !== undefined && body.reason !== null && typeof body.reason !== "string") {
+            return json({ error: "Motivo inválido." }, 400);
+          }
+          result = this.evaluateParticipant(uid, body.sessionId, body.participantUid, body.participated, body.reason as string | null | undefined);
+          break;
+        case "evaluateHost":
+          if (typeof body.sessionId !== "string" || typeof body.entered !== "boolean" ||
+              !Number.isInteger(body.rating)) return json({ error: "Evaluación del anfitrión inválida." }, 400);
+          if (body.reason !== undefined && body.reason !== null && typeof body.reason !== "string") {
+            return json({ error: "Motivo inválido." }, 400);
+          }
+          result = this.evaluateHost(uid, body.sessionId, body.entered, body.reason as string | null | undefined, Number(body.rating));
+          break;
         case "leave":
           if (typeof body.ticketId !== "string") return json({ error: "Solicitud inválida." }, 400);
           result = this.leave(uid, body.ticketId);
@@ -471,7 +532,19 @@ export class QueueCoordinator extends DurableObject<Env> {
           }>(
             "SELECT m.ticket_id,m.uid,m.status,m.confirm_deadline FROM session_members m JOIN tickets t ON t.id=m.ticket_id WHERE m.session_id=? ORDER BY t.seq ASC",
             session.id,
-          ).toArray();
+          ).toArray().map((participant) => {
+            const evaluation = this.ctx.storage.sql.exec<{ participated: number; reason: string | null }>(
+              "SELECT participated,reason FROM host_participant_reviews WHERE session_id=? AND participant_uid=?",
+              session.id, participant.uid,
+            ).toArray()[0];
+            return {
+              ...participant,
+              hostEvaluation: evaluation ? {
+                participated: evaluation.participated === 1,
+                reason: evaluation.reason,
+              } : null,
+            };
+          });
           return {
             ticketId: ticket.id,
             bossId: ticket.boss_id,
@@ -506,6 +579,10 @@ export class QueueCoordinator extends DurableObject<Env> {
           hostDeadline: session?.host_deadline ?? null,
           confirmationStatus: member?.status ?? "UNKNOWN",
           confirmDeadline: member?.confirm_deadline ?? null,
+          participantReviewSubmitted: Boolean(this.ctx.storage.sql.exec<{ session_id: string }>(
+            "SELECT session_id FROM participant_host_reviews WHERE session_id=? AND participant_uid=?",
+            ticket.session_id, uid,
+          ).toArray()[0]),
         };
       }),
     };
@@ -669,6 +746,129 @@ export class QueueCoordinator extends DurableObject<Env> {
     return { status: "CLOSED", sessionId };
   }
 
+  private completeRaid(uid: string, sessionId: string): unknown {
+    const session = this.ctx.storage.sql.exec<SessionRow>(
+      "SELECT * FROM raid_sessions WHERE id=? AND host_uid=?",
+      sessionId, uid,
+    ).toArray()[0];
+    if (!session) throw new Error("La sala no existe o no te pertenece.");
+    if (session.status === "COMPLETED") return { status: "COMPLETED", sessionId, duplicate: true };
+    if (session.status !== "CLOSED") {
+      throw new Error("Primero debes pulsar «Invitación incursión enviada» para cerrar la sala.");
+    }
+    this.enforceDailyMutationBudget(false);
+    const members = this.ctx.storage.sql.exec<{ uid: string }>(
+      "SELECT uid FROM session_members WHERE session_id=?",
+      sessionId,
+    ).toArray();
+    const now = Date.now();
+    this.ctx.storage.sql.exec(
+      "UPDATE raid_sessions SET status='COMPLETED',completed_at=? WHERE id=? AND status='CLOSED'",
+      now, sessionId,
+    );
+    this.markStatus(uid);
+    for (const member of members) this.markStatus(member.uid);
+    return { status: "COMPLETED", sessionId, participantsToEvaluate: members.length };
+  }
+
+  private evaluateParticipant(
+    hostUid: string,
+    sessionId: string,
+    participantUid: string,
+    participated: boolean,
+    reason?: string | null,
+  ): unknown {
+    const session = this.ctx.storage.sql.exec<SessionRow>(
+      "SELECT * FROM raid_sessions WHERE id=? AND host_uid=? AND status='COMPLETED'",
+      sessionId, hostUid,
+    ).toArray()[0];
+    if (!session) throw new Error("La incursión no está completada o no te pertenece.");
+    const member = this.ctx.storage.sql.exec<{ uid: string }>(
+      "SELECT uid FROM session_members WHERE session_id=? AND uid=?",
+      sessionId, participantUid,
+    ).toArray()[0];
+    if (!member) throw new Error("Ese entrenador no fue asignado a esta sala.");
+    if (participated && reason) throw new Error("No debes indicar un motivo cuando el participante sí entró.");
+    if (!participated && !(HOST_NON_PARTICIPATION_REASONS as readonly string[]).includes(reason ?? "")) {
+      throw new Error("Selecciona un motivo válido de no participación.");
+    }
+    const existing = this.ctx.storage.sql.exec<{ session_id: string }>(
+      "SELECT session_id FROM host_participant_reviews WHERE session_id=? AND participant_uid=?",
+      sessionId, participantUid,
+    ).toArray()[0];
+    if (existing) return { status: "SAVED", duplicate: true };
+    this.enforceDailyMutationBudget(false);
+    const now = Date.now();
+    this.ctx.storage.sql.exec(
+      "INSERT INTO host_participant_reviews (session_id,participant_uid,host_uid,participated,reason,created_at) VALUES (?,?,?,?,?,?)",
+      sessionId, participantUid, hostUid, participated ? 1 : 0, participated ? null : reason ?? null, now,
+    );
+    const participantReview = this.ctx.storage.sql.exec<{ entered: number }>(
+      "SELECT entered FROM participant_host_reviews WHERE session_id=? AND participant_uid=?",
+      sessionId, participantUid,
+    ).toArray()[0];
+    let discrepancy = false;
+    if (participantReview && participantReview.entered !== (participated ? 1 : 0)) {
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO evaluation_discrepancies (session_id,participant_uid,host_participated,participant_entered,detected_at) VALUES (?,?,?,?,?)",
+        sessionId, participantUid, participated ? 1 : 0, participantReview.entered, now,
+      );
+      discrepancy = true;
+    }
+    this.markStatus(hostUid);
+    this.markStatus(participantUid);
+    return { status: "SAVED", discrepancy };
+  }
+
+  private evaluateHost(
+    participantUid: string,
+    sessionId: string,
+    entered: boolean,
+    reason: string | null | undefined,
+    rating: number,
+  ): unknown {
+    if (!Number.isInteger(rating) || rating < 1 || rating > 10) {
+      throw new Error("La calificación debe estar entre 1 y 10.");
+    }
+    if (entered && reason) throw new Error("No debes indicar un motivo cuando sí entraste a la incursión.");
+    if (!entered && !(PARTICIPANT_NON_ENTRY_REASONS as readonly string[]).includes(reason ?? "")) {
+      throw new Error("Selecciona un motivo válido de no ingreso.");
+    }
+    const member = this.ctx.storage.sql.exec<{ host_uid: string; status: string }>(
+      "SELECT s.host_uid,s.status FROM session_members m JOIN raid_sessions s ON s.id=m.session_id WHERE m.session_id=? AND m.uid=?",
+      sessionId, participantUid,
+    ).toArray()[0];
+    if (!member || member.status !== "COMPLETED") {
+      throw new Error("No perteneces a una incursión completada de esta sala.");
+    }
+    const existing = this.ctx.storage.sql.exec<{ session_id: string }>(
+      "SELECT session_id FROM participant_host_reviews WHERE session_id=? AND participant_uid=?",
+      sessionId, participantUid,
+    ).toArray()[0];
+    if (existing) return { status: "SAVED", duplicate: true };
+    this.enforceDailyMutationBudget(false);
+    const now = Date.now();
+    this.ctx.storage.sql.exec(
+      "INSERT INTO participant_host_reviews (session_id,participant_uid,host_uid,entered,reason,rating,created_at) VALUES (?,?,?,?,?,?,?)",
+      sessionId, participantUid, member.host_uid, entered ? 1 : 0, entered ? null : reason ?? null, rating, now,
+    );
+    const hostReview = this.ctx.storage.sql.exec<{ participated: number }>(
+      "SELECT participated FROM host_participant_reviews WHERE session_id=? AND participant_uid=?",
+      sessionId, participantUid,
+    ).toArray()[0];
+    let discrepancy = false;
+    if (hostReview && hostReview.participated !== (entered ? 1 : 0)) {
+      this.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO evaluation_discrepancies (session_id,participant_uid,host_participated,participant_entered,detected_at) VALUES (?,?,?,?,?)",
+        sessionId, participantUid, hostReview.participated, entered ? 1 : 0, now,
+      );
+      discrepancy = true;
+    }
+    this.markStatus(participantUid);
+    this.markStatus(member.host_uid);
+    return { status: "SAVED", discrepancy };
+  }
+
   private leave(uid: string, ticketId: string): unknown {
     const ticket = this.ctx.storage.sql.exec<TicketRow>(
       "SELECT * FROM tickets WHERE id=? AND uid=?",
@@ -825,7 +1025,10 @@ export class QueueCoordinator extends DurableObject<Env> {
       if (row.kind === "HOST") item.hostsWaiting = row.count;
       map.set(row.boss_id, item);
     }
-    return { bosses: [...map.values()] };
+    const topRaids = this.ctx.storage.sql.exec<{ boss_id: string; completed_count: number }>(
+      "SELECT boss_id,COUNT(*) AS completed_count FROM raid_sessions WHERE status='COMPLETED' GROUP BY boss_id ORDER BY completed_count DESC,boss_id ASC LIMIT 3",
+    ).toArray().map((row) => ({ bossId: row.boss_id, completedCount: row.completed_count }));
+    return { bosses: [...map.values()], topRaids };
   }
 
   private markStatus(uid: string): void {
