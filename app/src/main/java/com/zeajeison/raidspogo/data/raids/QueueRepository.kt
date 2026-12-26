@@ -32,7 +32,9 @@ data class QueueParticipant(
     val uid: String,
     val status: String,
     val confirmDeadline: Long,
-    val hostEvaluation: QueueHostEvaluation? = null
+    val hostEvaluation: QueueHostEvaluation? = null,
+    val participantEntered: Boolean? = null,
+    val hasDiscrepancy: Boolean = false
 )
 
 data class QueueTopRaid(
@@ -335,7 +337,9 @@ class QueueRepository(
                                 uid = participant.optString("uid"),
                                 status = participant.optString("status"),
                                 confirmDeadline = participant.optLong("confirm_deadline"),
-                                hostEvaluation = hostEvaluation
+                                hostEvaluation = hostEvaluation,
+                                participantEntered = if (participant.has("participantEntered") && !participant.isNull("participantEntered")) participant.optBoolean("participantEntered") else null,
+                                hasDiscrepancy = participant.optBoolean("hasDiscrepancy")
                             )
                         )
                     }
