@@ -578,7 +578,7 @@ export class QueueCoordinator extends DurableObject<Env> {
           const participants = this.ctx.storage.sql.exec<{
             ticket_id: string; uid: string; status: string; confirm_deadline: number;
           }>(
-            "SELECT m.ticket_id,m.uid,m.status,m.confirm_deadline FROM session_members m JOIN tickets t ON t.id=m.ticket_id WHERE m.session_id=? AND m.status IN ('PENDING','CONFIRMED') ORDER BY t.seq ASC",
+            "SELECT m.ticket_id,m.uid,m.status,m.confirm_deadline FROM session_members m JOIN tickets t ON t.id=m.ticket_id WHERE m.session_id=? AND m.status IN ('PENDING','CONFIRMED','CLOSED') ORDER BY t.seq ASC",
             session.id,
           ).toArray().map((participant) => {
             const evaluation = this.ctx.storage.sql.exec<{ participated: number; reason: string | null }>(
