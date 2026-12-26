@@ -1065,16 +1065,18 @@ export class QueueCoordinator extends DurableObject<Env> {
       ).toArray();
       if (expiredMembers.length > 0) changed = true;
       for (const member of expiredMembers) {
+        const session = this.ctx.storage.sql.exec<{ boss_id: string; host_uid: string }>(
+          "SELECT s.boss_id,s.host_uid FROM raid_sessions s WHERE s.id=?",
+          member.session_id,
+        ).toArray()[0];
         this.markStatus(member.uid);
-        this.ctx.storage.sql.exec(
-          "UPDATE session_members SET status='EXPIRED' WHERE ticket_id=?",
-          member.ticket_id,
-        );
+        if (session) this.markStatus(session.host_uid);
         this.ctx.storage.sql.exec(
           "UPDATE tickets SET status='EXPIRED',session_id=NULL,updated_at=? WHERE id=? AND status='ASSIGNED'",
           now, member.ticket_id,
         );
         this.ctx.storage.sql.exec("DELETE FROM session_members WHERE ticket_id=?", member.ticket_id);
+        if (session) this.matchBoss(session.boss_id, now);
       }
        const expiredHosts = this.ctx.storage.sql.exec<SessionRow>(
         "SELECT * FROM raid_sessions WHERE status='ACTIVE' AND ((host_deadline>0 AND host_deadline<=?) OR (host_deadline=0 AND NOT EXISTS (SELECT 1 FROM session_members m WHERE m.session_id=raid_sessions.id AND m.status IN ('PENDING','CONFIRMED'))))",
@@ -1266,7 +1268,7 @@ export class QueueCoordinator extends DurableObject<Env> {
 
   private async scheduleNextAlarm(): Promise<void> {
     const row = this.ctx.storage.sql.exec<{ next_at: number | null }>(
-      "SELECT MIN(value) AS next_at FROM (SELECT MIN(confirm_deadline) AS value FROM session_members WHERE status='PENDING' UNION ALL SELECT MIN(host_deadline) AS value FROM raid_sessions WHERE status='ACTIVE')",
+      "SELECT MIN(value) AS next_at FROM (SELECT MIN(confirm_deadline) AS value FROM session_members WHERE status='PENDING' UNION ALL SELECT MIN(host_deadline) AS value FROM raid_sessions WHERE status='ACTIVE' AND host_deadline>0)",
     ).one();
     const nextAt = row.next_at;
     const current = await this.ctx.storage.getAlarm();
