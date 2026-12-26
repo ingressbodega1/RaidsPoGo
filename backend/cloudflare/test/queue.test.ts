@@ -138,6 +138,17 @@ describe("Coordinador de colas Raids PoGo", () => {
       bossId: "mewtwo",
     });
     expect(first.statusCode).toBe(200);
+    const persisted = await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec<{ uid: string; boss_id: string; status: string }>(
+        "SELECT uid,boss_id,status FROM tickets WHERE uid=?",
+        "single-slot-user",
+      ).toArray(),
+    );
+    expect(persisted).toEqual([expect.objectContaining({
+      uid: "single-slot-user",
+      boss_id: "mewtwo",
+      status: "WAITING",
+    })]);
 
     const anotherBoss = await post(stub, "single-slot-user", {
       action: "join",
