@@ -437,33 +437,31 @@ private fun QueueCardControls(
 
                     val weatherOptions = listOf(
                         Triple("SOLEADO", "☀️", "Soleado"),
-                        Triple("LLUVIOSO", "🌧️", "Lluvioso"),
+                        Triple("PARCIAL_NUBLADO", "🌤️", "Parcialmente nublado"),
                         Triple("NUBLADO", "☁️", "Nublado"),
-                        Triple("VIENTO", "🪁", "Viento")
+                        Triple("LLUVIOSO", "🌧️", "Lluvioso"),
+                        Triple("VIENTO", "🪁", "Viento"),
+                        Triple("NIEVE", "❄️", "Nieve"),
+                        Triple("NIEBLA", "🌫️", "Niebla")
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        weatherOptions.forEach { (value, emoji, label) ->
-                            val selected = selectedWeather == value
-                            Surface(
-                                modifier = Modifier.weight(1f).clickable { selectedWeather = value },
-                                shape = RoundedCornerShape(20.dp),
-                                color = if (selected) Color(0xFF35517D) else Color(0xFF263A5E),
-                                border = BorderStroke(
-                                    if (selected) 2.dp else 1.dp,
-                                    if (selected) Color(0xFF55C8E8) else Color(0xFF40577F)
-                                )
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 2.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Text(emoji, fontSize = 25.sp)
-                                    Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        weatherOptions.chunked(4).forEach { weatherRow ->
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                weatherRow.forEach { (value, emoji, label) ->
+                                    val selected = selectedWeather == value
+                                    Surface(
+                                        modifier = Modifier.weight(1f).clickable { selectedWeather = value },
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (selected) Color(0xFF35517D) else Color(0xFF263A5E),
+                                        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) Color(0xFF55C8E8) else Color(0xFF40577F))
+                                    ) {
+                                        Column(modifier = Modifier.padding(vertical = 9.dp, horizontal = 3.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text(emoji, fontSize = 23.sp)
+                                            Text(label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                                        }
+                                    }
                                 }
+                                if (weatherRow.size < 4) repeat(4 - weatherRow.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     }
@@ -646,6 +644,7 @@ private fun QueueTicketPanel(
                             fontWeight = FontWeight.Bold
                         )
                         Text("La posición se actualiza automáticamente cada 30 segundos.", color = RaidMuted, style = MaterialTheme.typography.labelSmall)
+                        ticket.hostQueueDeadline?.let { QueueCountdown(it, "Límite de espera (60 minutos)") }
                     }
                     OutlinedButton(
                         onClick = { viewModel.leave(ticket.ticketId) },
@@ -655,7 +654,8 @@ private fun QueueTicketPanel(
                 }
                 ticket.status == "ASSIGNED" && ticket.kind == "HOST" -> {
                     Text("Tu sala está abierta: ${ticket.participants.size} de ${ticket.requestedParticipants} entrenadores asignados.", color = RaidGreen, fontWeight = FontWeight.Bold)
-                    Text("Clima: ${weatherLabel(ticket.weather)} · Gimnasio: ${gymTeamLabel(ticket.gymTeam)}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                    Text("Clima seleccionado: ${weatherLabel(ticket.weather)} · Gimnasio: ${gymTeamLabel(ticket.gymTeam)}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                    ticket.hostQueueDeadline?.let { QueueCountdown(it, "Límite total de sala (60 minutos)") }
                     ticket.hostDeadline?.takeIf { it > 0L }?.let { QueueCountdown(it, "180 segundos desde que todos confirmaron") }
                     if ((ticket.hostDeadline ?: 0L) <= 0L) {
                         Text("El tiempo del anfitrión comenzará cuando todos los participantes confirmen.", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
@@ -685,6 +685,23 @@ private fun QueueTicketPanel(
                                 },
                                 style = MaterialTheme.typography.labelSmall
                             )
+                        }
+                    }
+                    val allParticipantsConfirmed =
+                        ticket.participants.size == ticket.requestedParticipants &&
+                            ticket.participants.all { it.status == "CONFIRMED" }
+                    val confirmedNicknames = ticket.participants.mapNotNull { state.profiles[it.uid]?.nickname }
+                    if (allParticipantsConfirmed && confirmedNicknames.size == ticket.requestedParticipants) {
+                        val clipboard = LocalClipboardManager.current
+                        Button(
+                            onClick = { clipboard.setText(AnnotatedString(confirmedNicknames.joinToString(","))) },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !state.isLoading,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1689E8))
+                        ) {
+                            Icon(Icons.Outlined.ContentCopy, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Copiar motes de todos")
                         }
                     }
                     OutlinedButton(
@@ -733,6 +750,7 @@ private fun QueueTicketPanel(
                     }
                     if (ticket.confirmationStatus == "PENDING") {
                         ticket.confirmDeadline?.let { QueueCountdown(it, "Tiempo para confirmar amistad") }
+                        Text("Tienes 120 segundos para enviar y confirmar la solicitud de amistad.", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
                         Button(
                             onClick = { viewModel.confirmFriendRequest(ticket.ticketId) },
                             modifier = Modifier.fillMaxWidth(),
@@ -747,6 +765,7 @@ private fun QueueTicketPanel(
                             QueueCountdown(it, "Tiempo restante del anfitrión")
                         }
                     }
+                    OutlinedButton(onClick = { viewModel.leave(ticket.ticketId) }, modifier = Modifier.fillMaxWidth(), enabled = !state.isLoading) { Text("Cancelar") }
                 }
             }
         }
@@ -762,7 +781,7 @@ private fun weatherLabel(value: String): String = when (value) {
     "VIENTO" -> "Viento"
     "NIEVE" -> "Nieve"
     "NIEBLA" -> "Niebla"
-    else -> "Sin clima"
+    else -> "Clima no definido"
 }
 
 private fun gymTeamIcon(value: String): String = when (value) {
