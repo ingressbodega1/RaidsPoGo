@@ -39,7 +39,7 @@ data class QueueParticipant(
 
 data class QueueTopRaid(
     val bossId: String,
-    val completedCount: Int
+    val activeRoomsCount: Int
 )
 
 data class QueueSnapshot(
@@ -60,7 +60,10 @@ data class QueueTicket(
     val confirmationStatus: String? = null,
     val confirmDeadline: Long? = null,
     val participants: List<QueueParticipant> = emptyList(),
-    val participantReviewSubmitted: Boolean = false
+    val participantReviewSubmitted: Boolean = false,
+    val queuePosition: Int? = null,
+    val weather: String = "SIN_CLIMA",
+    val gymTeam: String = "NEUTRAL"
 )
 
 data class QueueUserStatus(val tickets: List<QueueTicket>)
@@ -109,14 +112,29 @@ class QueueRepository(
     suspend fun join(bossId: String): QueueActionResult =
         post("join", mapOf("bossId" to bossId))
 
-    suspend fun host(bossId: String, requiredParticipants: Int): QueueActionResult =
-        post("host", mapOf("bossId" to bossId, "requiredParticipants" to requiredParticipants))
+    suspend fun host(
+        bossId: String,
+        requiredParticipants: Int,
+        weather: String,
+        gymTeam: String
+    ): QueueActionResult = post(
+        "host",
+        mapOf(
+            "bossId" to bossId,
+            "requiredParticipants" to requiredParticipants,
+            "weather" to weather,
+            "gymTeam" to gymTeam
+        )
+    )
 
     suspend fun confirmFriendRequest(ticketId: String): QueueActionResult =
         post("confirmFriendRequest", mapOf("ticketId" to ticketId))
 
     suspend fun invitationSent(sessionId: String): QueueActionResult =
         post("invitationSent", mapOf("sessionId" to sessionId))
+
+    suspend fun cancelRoom(sessionId: String): QueueActionResult =
+        post("cancelRoom", mapOf("sessionId" to sessionId))
 
     suspend fun completeRaid(sessionId: String): QueueActionResult =
         post("completeRaid", mapOf("sessionId" to sessionId))
@@ -304,7 +322,7 @@ class QueueRepository(
         return buildList {
             for (index in 0 until array.length()) {
                 array.optJSONObject(index)?.let {
-                    add(QueueTopRaid(it.optString("bossId"), it.optInt("completedCount")))
+                    add(QueueTopRaid(it.optString("bossId"), it.optInt("activeRoomsCount", it.optInt("completedCount")) ))
                 }
             }
         }
@@ -358,7 +376,10 @@ class QueueRepository(
                         confirmationStatus = item.optString("confirmationStatus").takeIf { it.isNotBlank() && it != "null" },
                         confirmDeadline = item.optLong("confirmDeadline").takeIf { item.has("confirmDeadline") && !item.isNull("confirmDeadline") && it > 0 },
                         participants = participants,
-                        participantReviewSubmitted = item.optBoolean("participantReviewSubmitted")
+                        participantReviewSubmitted = item.optBoolean("participantReviewSubmitted"),
+                        queuePosition = item.optInt("queuePosition").takeIf { item.has("queuePosition") && !item.isNull("queuePosition") && it > 0 },
+                        weather = item.optString("weather", "SIN_CLIMA"),
+                        gymTeam = item.optString("gymTeam", "NEUTRAL")
                     )
                 )
             }
