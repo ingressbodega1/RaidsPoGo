@@ -507,7 +507,10 @@ export class QueueCoordinator extends DurableObject<Env> {
         "duplicate" in result && (result as { duplicate?: boolean }).duplicate === true;
       if ((body.action !== "myStatus" && !duplicate) || expiredAtRequest) {
         await this.scheduleNextAlarm();
-        this.broadcastSnapshot(countsChanged || expiredAtRequest);
+        this.broadcastSnapshot(
+          countsChanged || expiredAtRequest,
+          body.action === "completeRaid" && !duplicate,
+        );
       }
       return json(result);
     } catch (error) {
@@ -1081,7 +1084,7 @@ export class QueueCoordinator extends DurableObject<Env> {
     return result;
   }
 
-  private broadcastSnapshot(sendCounts: boolean): void {
+  private broadcastSnapshot(sendCounts: boolean, sendTopRaids = false): void {
     const sockets = this.ctx.getWebSockets();
     if (sockets.length === 0) {
       this.pendingStatusUids.clear();
@@ -1100,6 +1103,12 @@ export class QueueCoordinator extends DurableObject<Env> {
         }
         for (const update of countUpdates) {
           ws.send(JSON.stringify({ type: "count_update", data: update }));
+        }
+        if (sendTopRaids) {
+          ws.send(JSON.stringify({
+            type: "top_raids_update",
+            data: { topRaids: this.snapshot().topRaids },
+          }));
         }
         if (attachment?.uid && this.pendingStatusUids.has(attachment.uid)) {
           ws.send(JSON.stringify({ type: "my_status", data: this.getUserStatus(attachment.uid) }));
