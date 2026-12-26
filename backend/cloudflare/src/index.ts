@@ -1068,6 +1068,10 @@ export class QueueCoordinator extends DurableObject<Env> {
         "DELETE FROM session_members WHERE session_id=? AND ticket_id=?",
         session.id, ticketId,
       );
+      this.ctx.storage.sql.exec(
+        "UPDATE raid_sessions SET host_deadline=0 WHERE id=? AND status='ACTIVE'",
+        session.id,
+      );
       this.markStatus(uid);
       this.markStatus(session.host_uid);
       this.markBoss(ticket.boss_id);
