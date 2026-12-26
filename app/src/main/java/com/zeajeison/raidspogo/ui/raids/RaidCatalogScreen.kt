@@ -630,8 +630,10 @@ private fun QueueTicketPanel(
                             shape = RoundedCornerShape(10.dp)
                         ) { Text("Ya envié la solicitud de amistad") }
                     } else if (ticket.confirmationStatus == "CONFIRMED") {
-                        Text("Solicitud de amistad confirmada. Espera la invitación del anfitrión.", color = RaidGreen)
-                        ticket.hostDeadline?.let { QueueCountdown(it, "Tiempo restante del anfitrión") }
+                        Text("Solicitud de amistad confirmada. Espera a que los demás participantes confirmen.", color = RaidGreen)
+                        ticket.hostDeadline?.takeIf { it > 0L }?.let {
+                            QueueCountdown(it, "Tiempo restante del anfitrión")
+                        }
                     }
                 }
             }
