@@ -18,7 +18,7 @@ La interfaz usará «Entrenadores esperando para unirse» y «Anfitriones espera
 
 ## Reglas de negocio que debe aplicar el coordinador
 
-1. Las solicitudes se separan por identificador de jefe Pokémon.
+1. Las colas se separan por identificador de jefe Pokémon, pero cada entrenador dispone de un único espacio global de participación: solo puede mantener una solicitud WAITING/PRIORITY/ASSIGNED, como anfitrión o participante y para cualquier jefe. Reintentar la misma solicitud devuelve el ticket existente; intentar otra participación se rechaza.
 2. FIFO para entrenadores y anfitriones.
 3. Un anfitrión solicita entre 1 y 10 participantes adicionales; el anfitrión no cuenta dentro de esa cantidad.
 4. Solo se asigna un anfitrión cuando hay suficientes entrenadores en espera para completar la cantidad solicitada.
