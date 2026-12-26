@@ -62,6 +62,7 @@ data class QueueTicket(
     val participants: List<QueueParticipant> = emptyList(),
     val participantReviewSubmitted: Boolean = false,
     val queuePosition: Int? = null,
+    val hostQueueDeadline: Long? = null,
     val weather: String = "SIN_CLIMA",
     val gymTeam: String = "NEUTRAL"
 )
@@ -372,6 +373,7 @@ class QueueRepository(
                         sessionId = item.optString("sessionId").takeIf { it.isNotBlank() && it != "null" },
                         sessionStatus = item.optString("sessionStatus").takeIf { it.isNotBlank() && it != "null" },
                         hostDeadline = item.optLong("hostDeadline").takeIf { item.has("hostDeadline") && !item.isNull("hostDeadline") && it > 0 },
+                        hostQueueDeadline = item.optLong("hostQueueDeadline").takeIf { item.has("hostQueueDeadline") && !item.isNull("hostQueueDeadline") && it > 0 },
                         hostUid = item.optString("hostUid").takeIf { it.isNotBlank() && it != "null" },
                         confirmationStatus = item.optString("confirmationStatus").takeIf { it.isNotBlank() && it != "null" },
                         confirmDeadline = item.optLong("confirmDeadline").takeIf { item.has("confirmDeadline") && !item.isNull("confirmDeadline") && it > 0 },
