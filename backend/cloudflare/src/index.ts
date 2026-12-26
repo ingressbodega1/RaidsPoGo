@@ -704,30 +704,43 @@ export class QueueCoordinator extends DurableObject<Env> {
   private matchBoss(bossId: string, now: number): void {
     for (;;) {
       if (this.dailyTrackedMutations() >= MAX_DAILY_TRACKED_MUTATIONS - 6_000) return;
-      const host = this.ctx.storage.sql.exec<TicketRow>(
-        "SELECT * FROM tickets WHERE boss_id = ? AND kind = 'HOST' AND status = 'WAITING' ORDER BY seq ASC LIMIT 1",
+      const openSession = this.ctx.storage.sql.exec<SessionRow>(
+        "SELECT s.* FROM raid_sessions s WHERE s.boss_id=? AND s.status='ACTIVE' AND (SELECT COUNT(*) FROM session_members m WHERE m.session_id=s.id AND m.status IN ('PENDING','CONFIRMED')) < s.requested_count ORDER BY s.created_at ASC LIMIT 1",
         bossId,
       ).toArray()[0];
+      const host = openSession
+        ? this.ctx.storage.sql.exec<TicketRow>("SELECT * FROM tickets WHERE id=?", openSession.host_ticket_id).toArray()[0]
+        : this.ctx.storage.sql.exec<TicketRow>(
+            "SELECT * FROM tickets WHERE boss_id=? AND kind='HOST' AND status='WAITING' ORDER BY seq ASC LIMIT 1",
+            bossId,
+          ).toArray()[0];
       if (!host) return;
-
+      const assignedCount = openSession
+        ? this.ctx.storage.sql.exec<{ count: number }>(
+            "SELECT COUNT(*) AS count FROM session_members WHERE session_id=? AND status IN ('PENDING','CONFIRMED')",
+            openSession.id,
+          ).one().count
+        : 0;
+      const remaining = host.requested_count - assignedCount;
+      if (remaining <= 0) return;
       const candidates = this.ctx.storage.sql.exec<TicketRow>(
-        "SELECT * FROM tickets WHERE boss_id = ? AND kind = 'TRAINER' AND status IN ('PRIORITY','WAITING') ORDER BY CASE status WHEN 'PRIORITY' THEN 0 ELSE 1 END, seq ASC LIMIT ?",
-        bossId, host.requested_count,
+        "SELECT * FROM tickets WHERE boss_id=? AND kind='TRAINER' AND status IN ('PRIORITY','WAITING') ORDER BY CASE status WHEN 'PRIORITY' THEN 0 ELSE 1 END,seq ASC LIMIT ?",
+        bossId, remaining,
       ).toArray();
-      if (candidates.length < host.requested_count) return;
-
-      const sessionId = crypto.randomUUID();
-      this.markBoss(bossId);
+      if (candidates.length === 0) return;
+      let sessionId = openSession?.id;
+      if (!sessionId) {
+        sessionId = crypto.randomUUID();
+        this.ctx.storage.sql.exec(
+          "INSERT INTO raid_sessions (id,boss_id,host_uid,host_ticket_id,requested_count,status,created_at,host_deadline) VALUES (?,?,?,?,?,'ACTIVE',?,0)",
+          sessionId, bossId, host.uid, host.id, host.requested_count, now,
+        );
+        this.ctx.storage.sql.exec(
+          "UPDATE tickets SET status='ASSIGNED',session_id=?,updated_at=? WHERE id=?",
+          sessionId, now, host.id,
+        );
+      }
       this.markStatus(host.uid);
-      const hostDeadline = now + HOST_DEADLINE_MS;
-      this.ctx.storage.sql.exec(
-        "INSERT INTO raid_sessions (id,boss_id,host_uid,host_ticket_id,requested_count,status,created_at,host_deadline) VALUES (?,?,?,?,?,'ACTIVE',?,?)",
-        sessionId, bossId, host.uid, host.id, host.requested_count, now, hostDeadline,
-      );
-      this.ctx.storage.sql.exec(
-        "UPDATE tickets SET status='ASSIGNED',session_id=?,updated_at=? WHERE id=?",
-        sessionId, now, host.id,
-      );
       for (const participant of candidates) {
         this.markStatus(participant.uid);
         this.ctx.storage.sql.exec(
@@ -739,26 +752,35 @@ export class QueueCoordinator extends DurableObject<Env> {
           sessionId, participant.id, participant.uid, now + TRAINER_CONFIRM_MS,
         );
       }
+      this.markBoss(bossId);
     }
   }
 
   private confirm(uid: string, ticketId: string): unknown {
-    const member = this.ctx.storage.sql.exec<{ session_id: string; status: string; confirm_deadline: number }>(
-      "SELECT m.session_id,m.status,m.confirm_deadline FROM session_members m JOIN raid_sessions s ON s.id=m.session_id WHERE m.ticket_id=? AND m.uid=? AND s.status='ACTIVE' AND s.host_deadline>?",
-      ticketId, uid, Date.now(),
+    const member = this.ctx.storage.sql.exec<{ session_id: string; status: string; confirm_deadline: number; host_uid: string }>(
+      "SELECT m.session_id,m.status,m.confirm_deadline,s.host_uid FROM session_members m JOIN raid_sessions s ON s.id=m.session_id WHERE m.ticket_id=? AND m.uid=? AND s.status='ACTIVE'",
+      ticketId, uid,
     ).toArray()[0];
     if (!member) throw new Error("No existe una asignación activa para esta solicitud.");
     if (member.status === "CONFIRMED") return { status: "CONFIRMED", duplicate: true };
-    if (member.status !== "PENDING" || member.confirm_deadline <= Date.now()) {
+    const now = Date.now();
+    if (member.status !== "PENDING" || member.confirm_deadline <= now) {
       throw new Error("El plazo de 60 segundos terminó. Debes volver a solicitar unirte.");
     }
     this.enforceDailyMutationBudget(false);
-    this.ctx.storage.sql.exec(
-      "UPDATE session_members SET status='CONFIRMED',confirmed_at=? WHERE ticket_id=? AND uid=?",
-      Date.now(), ticketId, uid,
-    );
+    this.ctx.storage.transactionSync(() => {
+      this.ctx.storage.sql.exec(
+        "UPDATE session_members SET status='CONFIRMED',confirmed_at=? WHERE ticket_id=? AND uid=?",
+        now, ticketId, uid,
+      );
+      this.ctx.storage.sql.exec(
+        "UPDATE raid_sessions SET host_deadline=? WHERE id=? AND status='ACTIVE'",
+        now + HOST_DEADLINE_MS, member.session_id,
+      );
+    });
     this.markStatus(uid);
-    return { status: "CONFIRMED", sessionId: member.session_id };
+    this.markStatus(member.host_uid);
+    return { status: "CONFIRMED", sessionId: member.session_id, hostDeadline: now + HOST_DEADLINE_MS };
   }
 
   private cancelRoom(uid: string, sessionId: string): unknown {
