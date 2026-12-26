@@ -251,12 +251,27 @@ describe("Coordinador de colas Raids PoGo", () => {
     });
     expect(confirmation).toMatchObject({ statusCode: 200, body: { status: "CONFIRMED" } });
     expect(confirmation.body.status).toBe("CONFIRMED");
-    const deadlineAfterConfirmation = await runInDurableObject(stub, (_instance, state) =>
+    const deadlineAfterFirstConfirmation = await runInDurableObject(stub, (_instance, state) =>
       state.storage.sql.exec<{ host_deadline: number }>(
         "SELECT host_deadline FROM raid_sessions WHERE host_uid='host-old'",
       ).one().host_deadline,
     );
-    expect(deadlineAfterConfirmation).toBeGreaterThan(Date.now() + 179_000);
+    expect(deadlineAfterFirstConfirmation).toBe(0);
+
+    const secondParticipantStatus = await post(stub, "expired-trainer", { action: "myStatus" });
+    const secondParticipantTicket = (secondParticipantStatus.body.tickets as Array<Record<string, unknown>>)
+      .find((ticket) => ticket.kind === "TRAINER");
+    const secondConfirmation = await post(stub, "expired-trainer", {
+      action: "confirmFriendRequest",
+      ticketId: secondParticipantTicket?.ticketId,
+    });
+    expect(secondConfirmation.statusCode).toBe(200);
+    const deadlineAfterAllConfirmations = await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec<{ host_deadline: number }>(
+        "SELECT host_deadline FROM raid_sessions WHERE host_uid='host-old'",
+      ).one().host_deadline,
+    );
+    expect(deadlineAfterAllConfirmations).toBeGreaterThan(Date.now() + 179_000);
 
     await runInDurableObject(stub, (instance, state) => {
       const session = state.storage.sql.exec<{ id: string }>(
@@ -277,10 +292,9 @@ describe("Coordinador de colas Raids PoGo", () => {
     });
     expect(priorityState.find((ticket) => ticket.uid === "priority-trainer")?.status).toBe("PRIORITY");
 
-    const expiredStatus = await post(stub, "expired-trainer", { action: "myStatus" });
-    expect(expiredStatus).toMatchObject({ statusCode: 200, body: { tickets: expect.any(Array) } });
-    const expiredTickets = expiredStatus.body.tickets as Array<Record<string, unknown>>;
-    expect(expiredTickets[0]?.status).toBe("EXPIRED");
+    const secondParticipantAfterTimeout = await post(stub, "expired-trainer", { action: "myStatus" });
+    const secondParticipantAfterTimeoutTicket = (secondParticipantAfterTimeout.body.tickets as Array<Record<string, unknown>>)[0];
+    expect(secondParticipantAfterTimeoutTicket?.status).toBe("PRIORITY");
 
     await post(stub, "new-trainer", { action: "join", bossId: "rayquaza" });
     const newHostRequest = await post(stub, "host-new", {
