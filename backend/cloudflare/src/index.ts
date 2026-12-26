@@ -389,6 +389,28 @@ export class QueueCoordinator extends DurableObject<Env> {
         ON CONFLICT(day) DO UPDATE SET tracked_mutations=tracked_mutations+1;
       END;
     `);
+    try {
+      this.ctx.storage.sql.exec("ALTER TABLE raid_sessions ADD COLUMN completed_at INTEGER");
+    } catch {
+      // La columna ya existe en instalaciones que ejecutaron esta migración.
+    }
+    this.ctx.storage.sql.exec(`
+      CREATE TRIGGER IF NOT EXISTS count_host_review_insert AFTER INSERT ON host_participant_reviews BEGIN
+        INSERT INTO daily_usage(day,new_tickets,tracked_mutations)
+        VALUES(strftime('%Y-%m-%d','now'),0,1)
+        ON CONFLICT(day) DO UPDATE SET tracked_mutations=tracked_mutations+1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS count_participant_review_insert AFTER INSERT ON participant_host_reviews BEGIN
+        INSERT INTO daily_usage(day,new_tickets,tracked_mutations)
+        VALUES(strftime('%Y-%m-%d','now'),0,1)
+        ON CONFLICT(day) DO UPDATE SET tracked_mutations=tracked_mutations+1;
+      END;
+      CREATE TRIGGER IF NOT EXISTS count_discrepancy_insert AFTER INSERT ON evaluation_discrepancies BEGIN
+        INSERT INTO daily_usage(day,new_tickets,tracked_mutations)
+        VALUES(strftime('%Y-%m-%d','now'),0,1)
+        ON CONFLICT(day) DO UPDATE SET tracked_mutations=tracked_mutations+1;
+      END;
+    `);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -1012,7 +1034,10 @@ export class QueueCoordinator extends DurableObject<Env> {
     this.broadcastSnapshot(changed);
   }
 
-  private snapshot(): { bosses: Array<{ bossId: string; trainersWaiting: number; hostsWaiting: number }> } {
+  private snapshot(): {
+    bosses: Array<{ bossId: string; trainersWaiting: number; hostsWaiting: number }>;
+    topRaids: Array<{ bossId: string; completedCount: number }>;
+  } {
     const rows = this.ctx.storage.sql.exec<{
       boss_id: string; kind: string; count: number;
     }>(
