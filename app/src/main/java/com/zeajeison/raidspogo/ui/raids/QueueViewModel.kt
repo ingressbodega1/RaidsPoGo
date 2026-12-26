@@ -58,6 +58,7 @@ class QueueViewModel(
     private var socket: WebSocket? = null
     private var connectJob: Job? = null
     private var reconnectJob: Job? = null
+    private var statusRefreshJob: Job? = null
     private var disposed = false
     private var started = false
     private var connectionGeneration = 0
@@ -69,6 +70,14 @@ class QueueViewModel(
         started = true
         connectSocket()
         refreshSnapshot()
+        statusRefreshJob?.cancel()
+        statusRefreshJob = viewModelScope.launch {
+            refreshMyStatus()
+            while (started && !disposed) {
+                delay(30_000)
+                if (started && !disposed) refreshMyStatus()
+            }
+        }
     }
 
     fun refreshSnapshot() {
@@ -94,6 +103,8 @@ class QueueViewModel(
         connectionGeneration++
         connectJob?.cancel()
         reconnectJob?.cancel()
+        statusRefreshJob?.cancel()
+        statusRefreshJob = null
         repository.disconnect(socket)
         socket = null
         _uiState.value = _uiState.value.copy(isConnected = false)
@@ -105,9 +116,15 @@ class QueueViewModel(
         }
     }
 
-    fun host(bossId: String, requiredParticipants: Int) {
+    fun host(bossId: String, requiredParticipants: Int, weather: String, gymTeam: String) {
         performAction("Tu solicitud para crear sala quedó registrada.") {
-            repository.host(bossId, requiredParticipants)
+            repository.host(bossId, requiredParticipants, weather, gymTeam)
+        }
+    }
+
+    fun cancelRoom(sessionId: String) {
+        performAction("Cancelaste la sala. Los participantes conservaron su posición en la cola.") {
+            repository.cancelRoom(sessionId)
         }
     }
 
