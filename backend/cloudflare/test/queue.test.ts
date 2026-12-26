@@ -132,6 +132,36 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(conflictingHost.statusCode).toBe(409);
   });
 
+  it("impide participar en dos incursiones distintas o en dos roles", async () => {
+    const first = await post(stub, "single-slot-user", {
+      action: "join",
+      bossId: "mewtwo",
+    });
+    expect(first.statusCode).toBe(200);
+
+    const anotherBoss = await post(stub, "single-slot-user", {
+      action: "join",
+      bossId: "kyogre",
+    });
+    expect(anotherBoss.statusCode).toBe(409);
+    expect(String(anotherBoss.body.error)).toContain("participación activa");
+
+    const hostRole = await post(stub, "single-slot-user", {
+      action: "host",
+      bossId: "groudon",
+      requiredParticipants: 1,
+    });
+    expect(hostRole.statusCode).toBe(409);
+
+    const duplicate = await post(stub, "single-slot-user", {
+      action: "join",
+      bossId: "mewtwo",
+    });
+    expect(duplicate.statusCode).toBe(200);
+    expect(duplicate.body.duplicate).toBe(true);
+    expect(duplicate.body.ticketId).toBe(first.body.ticketId);
+  });
+
   it("expulsa al participante que no confirma dentro de 60 segundos", async () => {
     await post(stub, "late-trainer", { action: "join", bossId: "giratina" });
     await post(stub, "host-late", {
