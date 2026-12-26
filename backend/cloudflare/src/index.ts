@@ -429,14 +429,14 @@ export class QueueCoordinator extends DurableObject<Env> {
     if (url.pathname.endsWith("/ws")) {
       if (expiredAtRequest) {
         await this.scheduleNextAlarm();
-        this.broadcastSnapshot(true);
+        this.broadcastSnapshot(true, true);
       }
       return this.openWebSocket(request, uid);
     }
     if (request.method === "GET") {
       if (expiredAtRequest) {
         await this.scheduleNextAlarm();
-        this.broadcastSnapshot(true);
+        this.broadcastSnapshot(true, true);
       }
       return json(this.snapshot());
     }
@@ -534,7 +534,7 @@ export class QueueCoordinator extends DurableObject<Env> {
     } catch (error) {
       if (expiredAtRequest) {
         await this.scheduleNextAlarm();
-        this.broadcastSnapshot(true);
+        this.broadcastSnapshot(true, true);
       }
       const message = error instanceof Error ? error.message : "No fue posible procesar la solicitud.";
       const status = message.includes("límite") ? 429 : 409;
