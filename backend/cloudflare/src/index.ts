@@ -39,6 +39,7 @@ interface SessionRow {
   requested_count: number;
   status: string;
   host_deadline: number;
+  created_at: number;
   completed_at: number | null;
 }
 
