@@ -42,7 +42,7 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(result.body.status).toBe("WAITING");
   });
 
-  it("mantiene entrenadores esperando hasta completar la cantidad solicitada", async () => {
+  it("abre la sala parcialmente y la completa conforme llegan entrenadores", async () => {
     await post(stub, "trainer-1", { action: "join", bossId: "lugia" });
     await post(stub, "trainer-2", { action: "join", bossId: "lugia" });
 
@@ -436,6 +436,10 @@ describe("Coordinador de colas Raids PoGo", () => {
     const waitingTicket = (waiting.body.tickets as Array<Record<string, unknown>>)[0];
     expect(waitingTicket?.status).toBe("WAITING");
     expect(waitingTicket?.queuePosition).toBe(1);
+    const waitingSnapshot = await (await stub.fetch("https://queue.test/api/queue", {
+      headers: { "x-authenticated-uid": "host-partial" },
+    })).json() as { topRaids: Array<{ bossId: string; activeRoomsCount: number }> };
+    expect(waitingSnapshot.topRaids[0]).toMatchObject({ bossId: "lugia-partial", activeRoomsCount: 1 });
 
     await post(stub, "first-partial-trainer", { action: "join", bossId: "lugia-partial" });
     const hostAfterFirst = await post(stub, "host-partial", { action: "myStatus" });
