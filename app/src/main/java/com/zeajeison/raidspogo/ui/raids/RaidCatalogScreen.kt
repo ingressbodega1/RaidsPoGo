@@ -744,10 +744,11 @@ private fun QueueTicketPanel(
                                 )
                             }
                         }
-                        Text("Clima: ${weatherLabel(ticket.weather)} · Gimnasio: ${gymTeamLabel(ticket.gymTeam)}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
                     } else {
                         Text("Cargando los datos del anfitrión…", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
                     }
+                    Text("Clima seleccionado para esta sala: ${weatherLabel(ticket.weather)}", color = Color(0xFF75D8FF), fontWeight = FontWeight.SemiBold)
+                    Text("Equipo del gimnasio: ${gymTeamIcon(ticket.gymTeam)} ${gymTeamLabel(ticket.gymTeam)}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
                     if (ticket.confirmationStatus == "PENDING") {
                         ticket.confirmDeadline?.let { QueueCountdown(it, "Tiempo para confirmar amistad") }
                         Text("Tienes 120 segundos para enviar y confirmar la solicitud de amistad.", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
