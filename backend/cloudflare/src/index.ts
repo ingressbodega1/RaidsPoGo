@@ -466,7 +466,7 @@ export class QueueCoordinator extends DurableObject<Env> {
               Number(body.requiredParticipants) < 1 || Number(body.requiredParticipants) > 10) {
             return json({ error: "Debes solicitar entre 1 y 10 participantes adicionales." }, 400);
           }
-          const weather = typeof body.weather === "string" ? body.weather : "SIN_CLIMA";
+          const weather = typeof body.weather === "string" ? body.weather : "SOLEADO";
           const gymTeam = typeof body.gymTeam === "string" ? body.gymTeam : "NEUTRAL";
           if (!["SOLEADO","PARCIAL_NUBLADO","NUBLADO","LLUVIOSO","VIENTO","NIEVE","NIEBLA"].includes(weather)) {
             return json({ error: "Selecciona un clima válido." }, 400);
