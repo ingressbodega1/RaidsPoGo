@@ -279,6 +279,8 @@ export class QueueCoordinator extends DurableObject<Env> {
         boss_id TEXT NOT NULL,
         kind TEXT NOT NULL CHECK(kind IN ('TRAINER','HOST')),
         requested_count INTEGER NOT NULL DEFAULT 0,
+        weather TEXT NOT NULL DEFAULT 'SIN_CLIMA',
+        gym_team TEXT NOT NULL DEFAULT 'NEUTRAL',
         status TEXT NOT NULL,
         seq INTEGER NOT NULL,
         session_id TEXT,
@@ -389,6 +391,8 @@ export class QueueCoordinator extends DurableObject<Env> {
         ON CONFLICT(day) DO UPDATE SET tracked_mutations=tracked_mutations+1;
       END;
     `);
+    try { this.ctx.storage.sql.exec("ALTER TABLE tickets ADD COLUMN weather TEXT NOT NULL DEFAULT 'SIN_CLIMA'"); } catch { /* columna existente */ }
+    try { this.ctx.storage.sql.exec("ALTER TABLE tickets ADD COLUMN gym_team TEXT NOT NULL DEFAULT 'NEUTRAL'"); } catch { /* columna existente */ }
     try {
       this.ctx.storage.sql.exec("ALTER TABLE raid_sessions ADD COLUMN completed_at INTEGER");
     } catch {
@@ -461,7 +465,15 @@ export class QueueCoordinator extends DurableObject<Env> {
               Number(body.requiredParticipants) < 1 || Number(body.requiredParticipants) > 10) {
             return json({ error: "Debes solicitar entre 1 y 10 participantes adicionales." }, 400);
           }
-          result = this.host(uid, body.bossId, Number(body.requiredParticipants));
+          const weather = typeof body.weather === "string" ? body.weather : "SIN_CLIMA";
+          const gymTeam = typeof body.gymTeam === "string" ? body.gymTeam : "NEUTRAL";
+          if (!["SIN_CLIMA","SOLEADO","PARCIAL_NUBLADO","NUBLADO","LLUVIOSO","VIENTO","NIEVE","NIEBLA"].includes(weather)) {
+            return json({ error: "Selecciona un clima válido." }, 400);
+          }
+          if (!["NEUTRAL","INSTINCT","VALOR","MYSTIC"].includes(gymTeam)) {
+            return json({ error: "Selecciona un equipo de gimnasio válido." }, 400);
+          }
+          result = this.host(uid, body.bossId, Number(body.requiredParticipants), weather, gymTeam);
           countsChanged = true;
           break;
         case "myStatus":
@@ -600,6 +612,8 @@ export class QueueCoordinator extends DurableObject<Env> {
             sessionStatus: session.status,
             hostDeadline: session.host_deadline,
             requestedParticipants: session.requested_count,
+            weather: ticket.weather ?? "SIN_CLIMA",
+            gymTeam: ticket.gym_team ?? "NEUTRAL",
             participants,
           };
         }
@@ -623,6 +637,14 @@ export class QueueCoordinator extends DurableObject<Env> {
           sessionStatus: session?.status ?? "UNKNOWN",
           hostUid: session?.host_uid ?? null,
           hostDeadline: session?.host_deadline ?? null,
+          weather: session ? this.ctx.storage.sql.exec<{ weather: string }>(
+            "SELECT weather FROM tickets WHERE id=?",
+            session.host_ticket_id,
+          ).one().weather : "SIN_CLIMA",
+          gymTeam: session ? this.ctx.storage.sql.exec<{ gym_team: string }>(
+            "SELECT gym_team FROM tickets WHERE id=?",
+            session.host_ticket_id,
+          ).one().gym_team : "NEUTRAL",
           confirmationStatus: member?.status ?? "UNKNOWN",
           confirmDeadline: member?.confirm_deadline ?? null,
           participantReviewSubmitted: Boolean(this.ctx.storage.sql.exec<{ session_id: string }>(
@@ -668,7 +690,7 @@ export class QueueCoordinator extends DurableObject<Env> {
     return { ticketId, status: ticket?.status ?? "WAITING" };
   }
 
-  private host(uid: string, bossId: string, requestedCount: number): unknown {
+  private host(uid: string, bossId: string, requestedCount: number, weather: string, gymTeam: string): unknown {
     const existing = this.ctx.storage.sql.exec<TicketRow>(
       "SELECT * FROM tickets WHERE uid = ? AND boss_id = ? AND kind = 'HOST' AND status IN ('WAITING','ASSIGNED') LIMIT 1",
       uid, bossId,
@@ -690,8 +712,8 @@ export class QueueCoordinator extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       this.incrementDailyTicketCount();
       this.ctx.storage.sql.exec(
-        "INSERT INTO tickets (id,uid,boss_id,kind,requested_count,status,seq,created_at,updated_at) VALUES (?,?,?,'HOST',?,'WAITING',?,?,?)",
-        ticketId, uid, bossId, requestedCount, this.nextSequence(), now, now,
+        "INSERT INTO tickets (id,uid,boss_id,kind,requested_count,weather,gym_team,status,seq,created_at,updated_at) VALUES (?,?,?,'HOST',?,?,?,'WAITING',?,?,?)",
+        ticketId, uid, bossId, requestedCount, weather, gymTeam, this.nextSequence(), now, now,
       );
       this.matchBoss(bossId, now);
     });
