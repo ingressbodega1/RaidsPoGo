@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -47,6 +49,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -336,14 +340,19 @@ private fun QueueCardControls(
     val globalActiveTicket = state.globalActiveTicket()
     var showHostDialog by remember(boss.id) { mutableStateOf(false) }
     var requestedParticipants by remember(boss.id) { mutableIntStateOf(5) }
+    var selectedWeather by remember(boss.id) { mutableStateOf("SIN_CLIMA") }
+    var selectedGymTeam by remember(boss.id) { mutableStateOf("NEUTRAL") }
 
     if (showHostDialog) {
         AlertDialog(
             onDismissRequest = { showHostDialog = false },
             title = { Text("Crear sala para ${pokemonNameSpanish(boss.name)}") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("¿Cuántos entrenadores adicionales necesitas?")
+                Column(
+                    modifier = Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Text("Entrenadores adicionales", color = RaidMuted)
                     (1..10).toList().chunked(5).forEach { numbers ->
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             numbers.forEach { number ->
@@ -356,13 +365,53 @@ private fun QueueCardControls(
                             }
                         }
                     }
+                    Text("Clima de la incursión", color = RaidMuted, fontWeight = FontWeight.SemiBold)
+                    listOf(
+                        "SIN_CLIMA" to "Sin clima",
+                        "SOLEADO" to "☀️ Soleado",
+                        "PARCIAL_NUBLADO" to "⛅ Parcial",
+                        "NUBLADO" to "☁️ Nublado",
+                        "LLUVIOSO" to "🌧️ Lluvia",
+                        "VIENTO" to "🪁 Viento",
+                        "NIEVE" to "❄️ Nieve",
+                        "NIEBLA" to "🌫️ Niebla"
+                    ).chunked(2).forEach { options ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            options.forEach { (value, label) ->
+                                FilterChip(
+                                    selected = selectedWeather == value,
+                                    onClick = { selectedWeather = value },
+                                    modifier = Modifier.weight(1f),
+                                    label = { Text(label, fontSize = 11.sp) }
+                                )
+                            }
+                        }
+                    }
+                    Text("Equipo del gimnasio", color = RaidMuted, fontWeight = FontWeight.SemiBold)
+                    listOf(
+                        "NEUTRAL" to "Neutral",
+                        "INSTINCT" to "Instinto",
+                        "VALOR" to "Valor",
+                        "MYSTIC" to "Sabiduría"
+                    ).chunked(2).forEach { options ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            options.forEach { (value, label) ->
+                                FilterChip(
+                                    selected = selectedGymTeam == value,
+                                    onClick = { selectedGymTeam = value },
+                                    modifier = Modifier.weight(1f),
+                                    label = { Text(label, fontSize = 11.sp) }
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showHostDialog = false
-                        viewModel.host(boss.id, requestedParticipants)
+                        viewModel.host(boss.id, requestedParticipants, selectedWeather, selectedGymTeam)
                     },
                     enabled = !state.isLoading && globalActiveTicket == null
                 ) { Text("Crear sala") }
@@ -470,6 +519,14 @@ private fun QueueTicketPanel(
                         color = Color.White,
                         fontWeight = FontWeight.Medium
                     )
+                    if (ticket.kind == "HOST" && ticket.status == "WAITING") {
+                        Text(
+                            "Tu posición en la cola de anfitriones: ${ticket.queuePosition ?: "Actualizando…"}",
+                            color = RaidGreen,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text("La posición se actualiza automáticamente cada 30 segundos.", color = RaidMuted, style = MaterialTheme.typography.labelSmall)
+                    }
                     OutlinedButton(
                         onClick = { viewModel.leave(ticket.ticketId) },
                         enabled = !state.isLoading,
@@ -477,8 +534,9 @@ private fun QueueTicketPanel(
                     ) { Text("Cancelar solicitud") }
                 }
                 ticket.status == "ASSIGNED" && ticket.kind == "HOST" -> {
-                    Text("Tu sala fue asignada.", color = RaidGreen, fontWeight = FontWeight.Bold)
-                    ticket.hostDeadline?.let { QueueCountdown(it, "Tiempo para aceptar solicitudes") }
+                    Text("Tu sala está abierta: ${ticket.participants.size} de ${ticket.requestedParticipants} entrenadores asignados.", color = RaidGreen, fontWeight = FontWeight.Bold)
+                    Text("Clima: ${weatherLabel(ticket.weather)} · Gimnasio: ${gymTeamLabel(ticket.gymTeam)}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                    ticket.hostDeadline?.takeIf { it > 0L }?.let { QueueCountdown(it, "180 segundos desde la última confirmación") }
                     ticket.participants.forEachIndexed { index, participant ->
                         val profile = state.profiles[participant.uid]
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -506,6 +564,11 @@ private fun QueueTicketPanel(
                             )
                         }
                     }
+                    OutlinedButton(
+                        onClick = { ticket.sessionId?.let(viewModel::cancelRoom) },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !state.isLoading && ticket.sessionId != null
+                    ) { Text("Cancelar sala y conservar turnos") }
                     Button(
                         onClick = { ticket.sessionId?.let(viewModel::invitationSent) },
                         modifier = Modifier.fillMaxWidth(),
@@ -519,8 +582,17 @@ private fun QueueTicketPanel(
                     val host = ticket.hostUid?.let { state.profiles[it] }
                     Text("Te asignaron a una sala.", color = RaidGreen, fontWeight = FontWeight.Bold)
                     if (host != null) {
+                        val clipboard = LocalClipboardManager.current
                         Text("Anfitrión: ${host.nickname}", color = Color.White)
-                        Text("Código de Entrenador: ${host.trainerCode}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "Código de Entrenador: ${host.trainerCode}  ·  Tocar para copiar",
+                            color = RaidBlue,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.clickable {
+                                clipboard.setText(AnnotatedString(host.trainerCode))
+                            }
+                        )
+                        Text("Clima: ${weatherLabel(ticket.weather)} · Gimnasio: ${gymTeamLabel(ticket.gymTeam)}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
                     } else {
                         Text("Cargando los datos del anfitrión…", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
                     }
@@ -542,6 +614,25 @@ private fun QueueTicketPanel(
             }
         }
     }
+}
+
+
+private fun weatherLabel(value: String): String = when (value) {
+    "SOLEADO" -> "Soleado"
+    "PARCIAL_NUBLADO" -> "Parcialmente nublado"
+    "NUBLADO" -> "Nublado"
+    "LLUVIOSO" -> "Lluvioso"
+    "VIENTO" -> "Viento"
+    "NIEVE" -> "Nieve"
+    "NIEBLA" -> "Niebla"
+    else -> "Sin clima"
+}
+
+private fun gymTeamLabel(value: String): String = when (value) {
+    "INSTINCT" -> "Instinto"
+    "VALOR" -> "Valor"
+    "MYSTIC" -> "Sabiduría"
+    else -> "Neutral"
 }
 
 @Composable
