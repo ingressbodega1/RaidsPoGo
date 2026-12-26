@@ -526,7 +526,7 @@ export class QueueCoordinator extends DurableObject<Env> {
         await this.scheduleNextAlarm();
         this.broadcastSnapshot(
           countsChanged || expiredAtRequest,
-          body.action === "completeRaid" && !duplicate,
+          countsChanged || (body.action === "completeRaid" && !duplicate),
         );
       }
       return json(result);
@@ -1149,7 +1149,7 @@ export class QueueCoordinator extends DurableObject<Env> {
   async alarm(): Promise<void> {
     const changed = await this.processDueEvents(Date.now(), true);
     await this.scheduleNextAlarm();
-    this.broadcastSnapshot(changed);
+    this.broadcastSnapshot(changed, changed);
   }
 
   private snapshot(): {
