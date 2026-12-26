@@ -863,12 +863,27 @@ export class QueueCoordinator extends DurableObject<Env> {
       "UPDATE tickets SET status='CLOSED',updated_at=? WHERE id=?",
       now, session.host_ticket_id,
     );
+    const pendingMembers = this.ctx.storage.sql.exec<{ ticket_id: string; uid: string }>(
+      "SELECT ticket_id,uid FROM session_members WHERE session_id=? AND status='PENDING'",
+      sessionId,
+    ).toArray();
+    for (const member of pendingMembers) {
+      this.markStatus(member.uid);
+      this.ctx.storage.sql.exec(
+        "UPDATE tickets SET status='EXPIRED',session_id=NULL,updated_at=? WHERE id=? AND status='ASSIGNED'",
+        now, member.ticket_id,
+      );
+    }
     this.ctx.storage.sql.exec(
-      "UPDATE tickets SET status='CLOSED',updated_at=? WHERE session_id=? AND kind='TRAINER' AND status='ASSIGNED'",
+      "UPDATE tickets SET status='CLOSED',updated_at=? WHERE id IN (SELECT ticket_id FROM session_members WHERE session_id=? AND status='CONFIRMED')",
       now, sessionId,
     );
     this.ctx.storage.sql.exec(
-      "UPDATE session_members SET status='CLOSED' WHERE session_id=?",
+      "DELETE FROM session_members WHERE session_id=? AND status='PENDING'",
+      sessionId,
+    );
+    this.ctx.storage.sql.exec(
+      "UPDATE session_members SET status='CLOSED' WHERE session_id=? AND status='CONFIRMED'",
       sessionId,
     );
     return { status: "CLOSED", sessionId };
