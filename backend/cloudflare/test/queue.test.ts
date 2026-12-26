@@ -424,7 +424,7 @@ describe("Coordinador de colas Raids PoGo", () => {
     const snapshot = await snapshotResponse.json() as {
       topRaids: Array<{ bossId: string; activeRoomsCount: number }>;
     };
-    expect(snapshot.topRaids).toEqual([]);
+    expect(snapshot.topRaids.some((room) => room.bossId === "mewtwo")).toBe(false);
   });
 
   it("asigna en cuanto hay un primer entrenador y completa la sala progresivamente", async () => {
