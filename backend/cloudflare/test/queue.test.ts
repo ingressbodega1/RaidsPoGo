@@ -308,6 +308,12 @@ describe("Coordinador de colas Raids PoGo", () => {
     const hostTicket = (hostBefore.body.tickets as Array<Record<string, unknown>>)
       .find((ticket) => ticket.kind === "HOST");
     const sessionId = String(hostTicket?.sessionId);
+    const participantBeforeClose = await post(stub, "review-participant", { action: "myStatus" });
+    const participantTicketBeforeClose = (participantBeforeClose.body.tickets as Array<Record<string, unknown>>)[0];
+    await post(stub, "review-participant", {
+      action: "confirmFriendRequest",
+      ticketId: participantTicketBeforeClose?.ticketId,
+    });
 
     const closed = await post(stub, "review-host", {
       action: "invitationSent",
@@ -486,6 +492,12 @@ describe("Coordinador de colas Raids PoGo", () => {
     const tickets = before.body.tickets as Array<Record<string, unknown>>;
     const host = tickets.find((ticket) => ticket.kind === "HOST");
     expect(host?.status).toBe("ASSIGNED");
+    const participantBeforeClose = await post(stub, "trainer-close", { action: "myStatus" });
+    const participantTicket = (participantBeforeClose.body.tickets as Array<Record<string, unknown>>)[0];
+    await post(stub, "trainer-close", {
+      action: "confirmFriendRequest",
+      ticketId: participantTicket?.ticketId,
+    });
 
     const closed = await post(stub, "host-close", {
       action: "invitationSent",
