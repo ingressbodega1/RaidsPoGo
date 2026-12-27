@@ -791,8 +791,8 @@ export class QueueCoordinator extends DurableObject<Env> {
   }
 
   private confirm(uid: string, ticketId: string): unknown {
-    const member = this.ctx.storage.sql.exec<{ session_id: string; status: string; confirm_deadline: number; host_uid: string }>(
-      "SELECT m.session_id,m.status,m.confirm_deadline,s.host_uid FROM session_members m JOIN raid_sessions s ON s.id=m.session_id WHERE m.ticket_id=? AND m.uid=? AND s.status='ACTIVE'",
+    const member = this.ctx.storage.sql.exec<{ session_id: string; status: string; confirm_deadline: number; host_uid: string; requested_count: number }>(
+      "SELECT m.session_id,m.status,m.confirm_deadline,s.host_uid,s.requested_count FROM session_members m JOIN raid_sessions s ON s.id=m.session_id WHERE m.ticket_id=? AND m.uid=? AND s.status='ACTIVE'",
       ticketId, uid,
     ).toArray()[0];
     if (!member) throw new Error("No existe una asignación activa para esta solicitud.");
@@ -812,7 +812,15 @@ export class QueueCoordinator extends DurableObject<Env> {
         "SELECT COUNT(*) AS count FROM session_members WHERE session_id=? AND status='PENDING'",
         member.session_id,
       ).one().count;
-      hostDeadline = pending === 0 ? now + HOST_DEADLINE_MS : 0;
+      const assigned = this.ctx.storage.sql.exec<{ count: number }>(
+        "SELECT COUNT(*) AS count FROM session_members WHERE session_id=? AND status IN ('PENDING','CONFIRMED')",
+        member.session_id,
+      ).one().count;
+      // El plazo del anfitrión solo comienza cuando la sala está completa
+      // y todos los participantes confirmaron el envío de su solicitud.
+      hostDeadline = pending === 0 && assigned === member.requested_count
+        ? now + HOST_DEADLINE_MS
+        : 0;
       this.ctx.storage.sql.exec(
         "UPDATE raid_sessions SET host_deadline=? WHERE id=? AND status='ACTIVE'",
         hostDeadline, member.session_id,
@@ -1161,7 +1169,15 @@ export class QueueCoordinator extends DurableObject<Env> {
           now, member.ticket_id,
         );
         this.ctx.storage.sql.exec("DELETE FROM session_members WHERE ticket_id=?", member.ticket_id);
-        if (session) this.matchBoss(session.boss_id, now);
+        if (session) {
+          // Un vencimiento individual nunca debe dejar corriendo el plazo de cierre
+          // de una sala que ahora tiene un cupo libre.
+          this.ctx.storage.sql.exec(
+            "UPDATE raid_sessions SET host_deadline=0 WHERE id=? AND status='ACTIVE'",
+            member.session_id,
+          );
+          this.matchBoss(session.boss_id, now);
+        }
       }
        const expiredWaitingHosts = this.ctx.storage.sql.exec<TicketRow>(
         "SELECT * FROM tickets WHERE kind='HOST' AND status='WAITING' AND created_at+?<=?",
