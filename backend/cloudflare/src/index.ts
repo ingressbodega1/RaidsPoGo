@@ -729,7 +729,7 @@ export class QueueCoordinator extends DurableObject<Env> {
     return { ticketId, status: ticket?.status ?? "WAITING" };
   }
 
-  private matchBoss(bossId: string, now: number): void {
+  private matchBoss(bossId: string, now: number, excludedTicketId?: string): void {
     for (;;) {
       if (this.dailyTrackedMutations() >= MAX_DAILY_TRACKED_MUTATIONS - 6_000) return;
       const openSession = this.ctx.storage.sql.exec<SessionRow>(
@@ -752,8 +752,8 @@ export class QueueCoordinator extends DurableObject<Env> {
       const remaining = host.requested_count - assignedCount;
       if (remaining <= 0) return;
       const candidates = this.ctx.storage.sql.exec<TicketRow>(
-        "SELECT * FROM tickets WHERE boss_id=? AND kind='TRAINER' AND status IN ('PRIORITY','WAITING') ORDER BY CASE status WHEN 'PRIORITY' THEN 0 ELSE 1 END,seq ASC LIMIT ?",
-        bossId, remaining,
+        "SELECT * FROM tickets WHERE boss_id=? AND kind='TRAINER' AND status IN ('PRIORITY','WAITING') AND (? IS NULL OR id<>?) ORDER BY CASE status WHEN 'PRIORITY' THEN 0 ELSE 1 END,seq ASC LIMIT ?",
+        bossId, excludedTicketId ?? null, excludedTicketId ?? null, remaining,
       ).toArray();
       if (candidates.length === 0) return;
       let sessionId = openSession?.id;
@@ -1177,8 +1177,10 @@ export class QueueCoordinator extends DurableObject<Env> {
             member.session_id,
           );
           this.markBoss(session.boss_id);
-          // No ejecutar matchBoss aquí: evitar reasignarlo inmediatamente
-          // mientras se procesa el vencimiento de su confirmación.
+          // Rellenar el cupo con el siguiente entrenador, sin reasignar
+          // inmediatamente al participante que acaba de vencer. Su ticket
+          // conserva la prioridad y el número de secuencia original.
+          this.matchBoss(session.boss_id, now, member.ticket_id);
         }
       }
        const expiredWaitingHosts = this.ctx.storage.sql.exec<TicketRow>(
