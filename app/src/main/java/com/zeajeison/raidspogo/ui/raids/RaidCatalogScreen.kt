@@ -654,8 +654,23 @@ private fun QueueTicketPanel(
                 }
                 ticket.status == "ASSIGNED" && ticket.kind == "HOST" -> {
                     Text("Tu sala está abierta: ${ticket.participants.size} de ${ticket.requestedParticipants} entrenadores asignados.", color = RaidGreen, fontWeight = FontWeight.Bold)
-                    Text("Clima seleccionado: ${weatherLabel(ticket.weather)} · Gimnasio: ${gymTeamLabel(ticket.gymTeam)}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
-                    ticket.hostQueueDeadline?.let { QueueCountdown(it, "Límite total de sala (60 minutos)") }
+                    Text("Clima seleccionado: ${weatherLabel(ticket.weather)}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(gymTeamDrawable(ticket.gymTeam)),
+                            contentDescription = "Equipo ${gymTeamLabel(ticket.gymTeam)}",
+                            modifier = Modifier.size(30.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                        Text(
+                            "Gimnasio: ${gymTeamLabel(ticket.gymTeam)}",
+                            color = RaidMuted,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     ticket.hostDeadline?.takeIf { it > 0L }?.let { QueueCountdown(it, "180 segundos desde que todos confirmaron") }
                     if ((ticket.hostDeadline ?: 0L) <= 0L) {
                         Text("El tiempo del anfitrión comenzará cuando todos los participantes confirmen.", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
@@ -748,7 +763,22 @@ private fun QueueTicketPanel(
                         Text("Cargando los datos del anfitrión…", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
                     }
                     Text("Clima seleccionado para esta sala: ${weatherLabel(ticket.weather)}", color = Color(0xFF75D8FF), fontWeight = FontWeight.SemiBold)
-                    Text("Equipo del gimnasio: ${gymTeamIcon(ticket.gymTeam)} ${gymTeamLabel(ticket.gymTeam)}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(gymTeamDrawable(ticket.gymTeam)),
+                            contentDescription = "Equipo ${gymTeamLabel(ticket.gymTeam)}",
+                            modifier = Modifier.size(28.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                        Text(
+                            "Equipo del gimnasio: ${gymTeamLabel(ticket.gymTeam)}",
+                            color = RaidMuted,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     if (ticket.confirmationStatus == "PENDING") {
                         ticket.confirmDeadline?.let { QueueCountdown(it, "Tiempo para confirmar amistad") }
                         Text("Tienes 120 segundos para enviar y confirmar la solicitud de amistad.", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
@@ -785,18 +815,18 @@ private fun weatherLabel(value: String): String = when (value) {
     else -> "Clima no definido"
 }
 
-private fun gymTeamIcon(value: String): String = when (value) {
-    "INSTINCT" -> "⚡"
-    "VALOR" -> "🔥"
-    "MYSTIC" -> "🦅"
-    else -> "⚪"
+private fun gymTeamDrawable(value: String): Int = when (value) {
+    "INSTINCT" -> R.drawable.ic_team_instinct
+    "VALOR" -> R.drawable.ic_team_valor
+    "MYSTIC" -> R.drawable.ic_team_mystic
+    else -> R.drawable.ic_team_instinct
 }
 
 private fun gymTeamLabel(value: String): String = when (value) {
     "INSTINCT" -> "Instinto"
     "VALOR" -> "Valor"
     "MYSTIC" -> "Sabiduría"
-    else -> "Neutral"
+    else -> "Instinto"
 }
 
 @Composable
