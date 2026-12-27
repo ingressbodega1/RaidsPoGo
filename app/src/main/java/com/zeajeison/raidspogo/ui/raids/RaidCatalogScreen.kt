@@ -792,7 +792,7 @@ private fun QueueTicketPanel(
                     }
                     if (ticket.confirmationStatus == "PENDING") {
                         ticket.confirmDeadline?.let { QueueCountdown(it, "Tiempo para confirmar amistad") }
-                        Text("Envía la solicitud de amistad antes de agotar el tiempo:", color = RaidMuted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Agrega al anfitrión como amigo antes que termine el tiempo.", color = RaidMuted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Button(
                             onClick = { viewModel.confirmFriendRequest(ticket.ticketId) },
                             modifier = Modifier.fillMaxWidth(),
