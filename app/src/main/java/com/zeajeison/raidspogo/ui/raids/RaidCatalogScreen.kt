@@ -655,7 +655,7 @@ private fun QueueTicketPanel(
                 }
                 ticket.status == "ASSIGNED" && ticket.kind == "HOST" -> {
                     Text("Tu sala está abierta: ${ticket.participants.size} de ${ticket.requestedParticipants} entrenadores asignados.", color = RaidGreen, fontWeight = FontWeight.Bold)
-                    Text("Clima seleccionado: ${weatherLabel(ticket.weather)}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                    Text("Clima ${weatherEmoji(ticket.weather)}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
@@ -773,7 +773,7 @@ private fun QueueTicketPanel(
                     } else {
                         Text("Cargando los datos del anfitrión…", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
                     }
-                    Text("Clima seleccionado para esta sala: ${weatherLabel(ticket.weather)}", color = Color(0xFF75D8FF), fontWeight = FontWeight.SemiBold)
+                    Text("Clima ${weatherEmoji(ticket.weather)}", color = Color(0xFF75D8FF), fontWeight = FontWeight.SemiBold)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
@@ -815,15 +815,15 @@ private fun QueueTicketPanel(
 }
 
 
-private fun weatherLabel(value: String): String = when (value) {
-    "SOLEADO" -> "Soleado"
-    "PARCIAL_NUBLADO" -> "Parcialmente nublado"
-    "NUBLADO" -> "Nublado"
-    "LLUVIOSO" -> "Lluvioso"
-    "VIENTO" -> "Viento"
-    "NIEVE" -> "Nieve"
-    "NIEBLA" -> "Niebla"
-    else -> "Clima no definido"
+private fun weatherEmoji(value: String): String = when (value) {
+    "SOLEADO" -> "☀️"
+    "PARCIAL_NUBLADO" -> "🌤️"
+    "NUBLADO" -> "☁️"
+    "LLUVIOSO" -> "🌧️"
+    "VIENTO" -> "🪁"
+    "NIEVE" -> "❄️"
+    "NIEBLA" -> "🌫️"
+    else -> "☀️"
 }
 
 private fun gymTeamDrawable(value: String): Int = when (value) {
