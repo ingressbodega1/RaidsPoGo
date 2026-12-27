@@ -633,7 +633,7 @@ private fun QueueTicketPanel(
                 ticket.status in setOf("WAITING", "PRIORITY") -> {
                     Text(
                         if (ticket.kind == "HOST") "Esperando entrenadores para crear tu sala."
-                        else if (ticket.status == "PRIORITY") "Tienes prioridad para la próxima asignación."
+                        else if (ticket.status == "PRIORITY") "Conservas tu posición y tienes prioridad para la próxima asignación."
                         else "Estás en la cola de entrenadores.",
                         color = Color.White,
                         fontWeight = FontWeight.Medium
