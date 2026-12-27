@@ -628,4 +628,42 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(hostAfterAllTicket?.hostDeadline).toBeGreaterThan(Date.now() + 179_000);
   });
 
+  it("no inicia el plazo del anfitrión mientras falten plazas aunque los asignados ya confirmaron", async () => {
+    await post(stub, "incomplete-host", {
+      action: "host", bossId: "incomplete-room", requiredParticipants: 2,
+    });
+    await post(stub, "incomplete-one", { action: "join", bossId: "incomplete-room" });
+
+    const firstStatus = await post(stub, "incomplete-one", { action: "myStatus" });
+    const firstTicket = (firstStatus.body.tickets as Array<Record<string, unknown>>)[0];
+    const firstConfirmation = await post(stub, "incomplete-one", {
+      action: "confirmFriendRequest", ticketId: firstTicket?.ticketId,
+    });
+    expect(firstConfirmation.statusCode).toBe(200);
+    expect(firstConfirmation.body.hostDeadline).toBe(0);
+
+    const hostAfterFirst = await post(stub, "incomplete-host", { action: "myStatus" });
+    const partialRoom = (hostAfterFirst.body.tickets as Array<Record<string, unknown>>)
+      .find((ticket) => ticket.kind === "HOST");
+    expect(partialRoom?.sessionStatus).toBe("ACTIVE");
+    expect(partialRoom?.hostDeadline).toBe(0);
+    expect(partialRoom?.participants).toHaveLength(1);
+
+    await post(stub, "incomplete-two", { action: "join", bossId: "incomplete-room" });
+    const secondStatus = await post(stub, "incomplete-two", { action: "myStatus" });
+    const secondTicket = (secondStatus.body.tickets as Array<Record<string, unknown>>)[0];
+    const secondConfirmation = await post(stub, "incomplete-two", {
+      action: "confirmFriendRequest", ticketId: secondTicket?.ticketId,
+    });
+    expect(secondConfirmation.statusCode).toBe(200);
+    expect(secondConfirmation.body.hostDeadline).toBeGreaterThan(Date.now() + 179_000);
+
+    const fullRoomStatus = await post(stub, "incomplete-host", { action: "myStatus" });
+    const fullRoom = (fullRoomStatus.body.tickets as Array<Record<string, unknown>>)
+      .find((ticket) => ticket.kind === "HOST");
+    expect(fullRoom?.sessionStatus).toBe("ACTIVE");
+    expect(fullRoom?.participants).toHaveLength(2);
+    expect(fullRoom?.hostDeadline).toBeGreaterThan(Date.now() + 179_000);
+  });
+
 });
