@@ -176,7 +176,7 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(duplicate.body.ticketId).toBe(first.body.ticketId);
   });
 
-  it("expulsa al participante que no confirma dentro de 120 segundos y permite reingresar a la sala activa", async () => {
+  it("conserva la posición del participante cuando vence el plazo de confirmación", async () => {
     await post(stub, "late-trainer", { action: "join", bossId: "giratina" });
     await post(stub, "host-late", {
       action: "host",
@@ -200,7 +200,8 @@ describe("Coordinador de colas Raids PoGo", () => {
 
     const after = await post(stub, "late-trainer", { action: "myStatus" });
     const afterTickets = after.body.tickets as Array<Record<string, unknown>>;
-    expect(afterTickets[0]?.status).toBe("EXPIRED");
+    expect(afterTickets[0]?.ticketId).toBe(ticket?.ticketId);
+    expect(afterTickets[0]?.status).toBe("PRIORITY");
     expect(afterTickets[0]?.sessionId).toBeUndefined();
 
     const hostAfterExpiry = await post(stub, "host-late", { action: "myStatus" });
@@ -215,11 +216,12 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(retry.statusCode).toBe(409);
 
     const rejoin = await post(stub, "late-trainer", { action: "join", bossId: "giratina" });
-    expect(rejoin.body.ticketId).not.toBe(ticket?.ticketId);
-    expect(rejoin.body.status).toBe("ASSIGNED");
+    expect(rejoin.body.duplicate).toBe(true);
+    expect(rejoin.body.ticketId).toBe(ticket?.ticketId);
+    expect(rejoin.body.status).toBe("PRIORITY");
   });
 
-  it("mantiene abierta la sala después del vencimiento de un participante y permite ocupar de nuevo el cupo", async () => {
+  it("mantiene abierta la sala y respeta la prioridad del participante cuyo plazo venció", async () => {
     await post(stub, "persistent-host", {
       action: "host", bossId: "persistent-room", requiredParticipants: 1,
     });
@@ -255,19 +257,22 @@ describe("Coordinador de colas Raids PoGo", () => {
     const replacement = await post(stub, "replacement-trainer", {
       action: "join", bossId: "persistent-room",
     });
-    expect(replacement.body.status).toBe("ASSIGNED");
+    expect(replacement.body.status).toBe("WAITING");
 
-    const hostWithReplacement = await post(stub, "persistent-host", { action: "myStatus" });
-    const activeRoom = (hostWithReplacement.body.tickets as Array<Record<string, unknown>>)
+    const originalTrainerStatus = await post(stub, "expired-room-trainer", { action: "myStatus" });
+    const originalTrainerTicket = (originalTrainerStatus.body.tickets as Array<Record<string, unknown>>)[0];
+    expect(originalTrainerTicket?.ticketId).toBe(trainerTicket?.ticketId);
+    expect(originalTrainerTicket?.status).toBe("ASSIGNED");
+
+    const hostWithOriginalTrainer = await post(stub, "persistent-host", { action: "myStatus" });
+    const activeRoom = (hostWithOriginalTrainer.body.tickets as Array<Record<string, unknown>>)
       .find((ticket) => ticket.kind === "HOST");
     expect(activeRoom?.sessionStatus).toBe("ACTIVE");
     expect((activeRoom?.participants as Array<{ uid: string }>).map((member) => member.uid))
-      .toEqual(["replacement-trainer"]);
+      .toEqual(["expired-room-trainer"]);
 
-    const replacementStatus = await post(stub, "replacement-trainer", { action: "myStatus" });
-    const replacementTicket = (replacementStatus.body.tickets as Array<Record<string, unknown>>)[0];
-    const confirmation = await post(stub, "replacement-trainer", {
-      action: "confirmFriendRequest", ticketId: replacementTicket?.ticketId,
+    const confirmation = await post(stub, "expired-room-trainer", {
+      action: "confirmFriendRequest", ticketId: originalTrainerTicket?.ticketId,
     });
     expect(confirmation.body.status).toBe("CONFIRMED");
     expect(Number(confirmation.body.hostDeadline)).toBeGreaterThan(Date.now());
