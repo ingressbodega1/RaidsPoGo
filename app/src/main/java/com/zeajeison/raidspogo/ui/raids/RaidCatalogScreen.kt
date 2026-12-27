@@ -257,8 +257,8 @@ private fun RaidBossCard(boss: RaidBoss, queueViewModel: QueueViewModel, queueSt
                     pokemonNameSpanish(boss.name),
                     modifier = Modifier.weight(1f),
                     color = Color.White,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
                 )
                 if (boss.shinyAvailable) {
                     Text(
@@ -271,7 +271,7 @@ private fun RaidBossCard(boss: RaidBoss, queueViewModel: QueueViewModel, queueSt
                 if (boss.isSuperMega) "Super Mega · Evento especial"
                 else categoryLabel(boss.category),
                 color = if (boss.isSuperMega) RaidGreen else RaidBlue,
-                style = MaterialTheme.typography.labelMedium,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
             )
             val weather = weatherBoostsForTypes(boss.types)
@@ -293,16 +293,16 @@ private fun RaidBossCard(boss: RaidBoss, queueViewModel: QueueViewModel, queueSt
                     Text(
                         "Tipo: ${boss.types.joinToString(" / ") { pokemonTypeSpanish(it) }.ifBlank { "—" }}",
                         color = RaidMuted,
-                        style = MaterialTheme.typography.bodySmall
+                        fontSize = 14.sp
                     )
                     Text(
                         "Potenciado: ${weather.joinToString(" · ").ifBlank { "—" }}",
                         color = RaidGreen,
-                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Medium
                     )
-                    Text("PC: $cp", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
-                    Text("PC con clima: $boosted", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                    Text("PC: $cp", color = RaidMuted, fontSize = 14.sp)
+                    Text("PC con clima: $boosted", color = RaidMuted, fontSize = 14.sp)
                 }
                 if (pokemonBitmap != null) {
                     Image(
@@ -319,17 +319,18 @@ private fun RaidBossCard(boss: RaidBoss, queueViewModel: QueueViewModel, queueSt
                 Text(
                     "🟣 Pokémon oscuro",
                     color = Color(0xFFE0A0A8),
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Medium
                 )
             }
             boss.eventTitle?.let {
-                Text(it, color = Color.White, style = MaterialTheme.typography.bodySmall)
+                Text(it, color = Color.White, fontSize = 14.sp)
             }
             if (boss.eventStart != null) {
                 Text(
                     "Inicio del evento: ${boss.eventStart}",
                     color = RaidMuted,
-                    style = MaterialTheme.typography.labelSmall
+                    fontSize = 13.sp
                 )
             }
             QueueCardControls(boss, queueViewModel, queueState)
@@ -739,24 +740,34 @@ private fun QueueTicketPanel(
                     if (host != null) {
                         val clipboard = LocalClipboardManager.current
                         Text("Anfitrión: ${host.nickname}", color = Color.White)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                "Código de Entrenador: ${host.trainerCode}",
-                                color = RaidBlue,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f)
+                                "Código del anfitrión",
+                                color = RaidMuted,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
                             )
-                            androidx.compose.material3.IconButton(
-                                onClick = { clipboard.setText(AnnotatedString(host.trainerCode)) }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ContentCopy,
-                                    contentDescription = "Copiar código de entrenador",
-                                    tint = RaidBlue
+                                Text(
+                                    host.trainerCode,
+                                    color = RaidBlue,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
+                                androidx.compose.material3.IconButton(
+                                    onClick = { clipboard.setText(AnnotatedString(host.trainerCode)) },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ContentCopy,
+                                        contentDescription = "Copiar código del anfitrión",
+                                        tint = RaidBlue,
+                                        modifier = Modifier.size(25.dp)
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -781,7 +792,7 @@ private fun QueueTicketPanel(
                     }
                     if (ticket.confirmationStatus == "PENDING") {
                         ticket.confirmDeadline?.let { QueueCountdown(it, "Tiempo para confirmar amistad") }
-                        Text("Tienes 120 segundos para enviar y confirmar la solicitud de amistad.", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                        Text("Envía la solicitud de amistad antes de agotar el tiempo:", color = RaidMuted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Button(
                             onClick = { viewModel.confirmFriendRequest(ticket.ticketId) },
                             modifier = Modifier.fillMaxWidth(),
