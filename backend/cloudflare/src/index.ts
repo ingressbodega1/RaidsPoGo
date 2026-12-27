@@ -1165,18 +1165,20 @@ export class QueueCoordinator extends DurableObject<Env> {
         this.markStatus(member.uid);
         if (session) this.markStatus(session.host_uid);
         this.ctx.storage.sql.exec(
-          "UPDATE tickets SET status='EXPIRED',session_id=NULL,updated_at=? WHERE id=? AND status='ASSIGNED'",
+          "UPDATE tickets SET status='PRIORITY',session_id=NULL,updated_at=? WHERE id=? AND status='ASSIGNED'",
           now, member.ticket_id,
         );
         this.ctx.storage.sql.exec("DELETE FROM session_members WHERE ticket_id=?", member.ticket_id);
         if (session) {
-          // Un vencimiento individual nunca debe dejar corriendo el plazo de cierre
-          // de una sala que ahora tiene un cupo libre.
+          // El participante conserva su ticket y seq originales: vuelve a la cola
+          // con prioridad, sin perder el lugar que ya había ganado.
           this.ctx.storage.sql.exec(
             "UPDATE raid_sessions SET host_deadline=0 WHERE id=? AND status='ACTIVE'",
             member.session_id,
           );
-          this.matchBoss(session.boss_id, now);
+          this.markBoss(session.boss_id);
+          // No ejecutar matchBoss aquí: evitar reasignarlo inmediatamente
+          // mientras se procesa el vencimiento de su confirmación.
         }
       }
        const expiredWaitingHosts = this.ctx.storage.sql.exec<TicketRow>(
