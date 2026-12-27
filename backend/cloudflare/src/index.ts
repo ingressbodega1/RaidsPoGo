@@ -799,7 +799,7 @@ export class QueueCoordinator extends DurableObject<Env> {
     if (member.status === "CONFIRMED") return { status: "CONFIRMED", duplicate: true };
     const now = Date.now();
     if (member.status !== "PENDING" || member.confirm_deadline <= now) {
-      throw new Error("El plazo de 60 segundos terminó. Debes volver a solicitar unirte.");
+      throw new Error("El plazo de 120 segundos terminó. Debes volver a solicitar unirte.");
     }
     this.enforceDailyMutationBudget(false);
     let hostDeadline = 0;
@@ -1177,8 +1177,8 @@ export class QueueCoordinator extends DurableObject<Env> {
         this.markBoss(host.boss_id);
       }
       const expiredHosts = this.ctx.storage.sql.exec<SessionRow>(
-        "SELECT * FROM raid_sessions WHERE status='ACTIVE' AND ((host_deadline>0 AND host_deadline<=?) OR created_at+?<=?)",
-        now, HOST_QUEUE_MAX_MS, now,
+        "SELECT * FROM raid_sessions WHERE status='ACTIVE' AND host_deadline>0 AND host_deadline<=?",
+        now,
       ).toArray();
       if (expiredHosts.length > 0) changed = true;
       for (const session of expiredHosts) {
@@ -1366,8 +1366,8 @@ export class QueueCoordinator extends DurableObject<Env> {
 
   private async scheduleNextAlarm(): Promise<void> {
     const row = this.ctx.storage.sql.exec<{ next_at: number | null }>(
-      "SELECT MIN(value) AS next_at FROM (SELECT MIN(confirm_deadline) AS value FROM session_members WHERE status='PENDING' UNION ALL SELECT MIN(host_deadline) AS value FROM raid_sessions WHERE status='ACTIVE' AND host_deadline>0 UNION ALL SELECT MIN(created_at+?) AS value FROM tickets WHERE kind='HOST' AND status='WAITING' UNION ALL SELECT MIN(created_at+?) AS value FROM raid_sessions WHERE status='ACTIVE')",
-      HOST_QUEUE_MAX_MS, HOST_QUEUE_MAX_MS,
+      "SELECT MIN(value) AS next_at FROM (SELECT MIN(confirm_deadline) AS value FROM session_members WHERE status='PENDING' UNION ALL SELECT MIN(host_deadline) AS value FROM raid_sessions WHERE status='ACTIVE' AND host_deadline>0 UNION ALL SELECT MIN(created_at+?) AS value FROM tickets WHERE kind='HOST' AND status='WAITING')",
+      HOST_QUEUE_MAX_MS,
     ).one();
     const nextAt = row.next_at;
     const current = await this.ctx.storage.getAlarm();
