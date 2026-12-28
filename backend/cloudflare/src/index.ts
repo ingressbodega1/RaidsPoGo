@@ -884,6 +884,9 @@ export class QueueCoordinator extends DurableObject<Env> {
       sessionId, uid,
     ).toArray()[0];
     if (!session) throw new Error("La sala no está activa, el plazo terminó o no te pertenece.");
+    if (session.host_deadline <= 0) {
+      throw new Error("La sala debe estar completa y todos los participantes deben confirmar antes de enviar la invitación.");
+    }
     this.enforceDailyMutationBudget(false);
     const participantUids = this.ctx.storage.sql.exec<{ uid: string }>(
       "SELECT uid FROM session_members WHERE session_id=?",
