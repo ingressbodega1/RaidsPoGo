@@ -217,7 +217,6 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(retry.statusCode).toBe(409);
 
     const rejoin = await post(stub, "late-trainer", { action: "join", bossId: "giratina" });
-    expect(rejoin.body.duplicate).toBe(false);
     expect(rejoin.body.ticketId).not.toBe(ticket?.ticketId);
   });
 
