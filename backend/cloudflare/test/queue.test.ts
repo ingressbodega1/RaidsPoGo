@@ -234,11 +234,6 @@ describe("Coordinador de colas Raids PoGo", () => {
 
     await runInDurableObject(stub, (_instance, state) => {
       state.storage.sql.exec(
-        "UPDATE raid_sessions SET created_at=? WHERE host_uid=?",
-        Date.now() - 60 * 60_000 - 1,
-        "persistent-host",
-      );
-      state.storage.sql.exec(
         "UPDATE session_members SET confirm_deadline=? WHERE ticket_id=?",
         Date.now() - 1,
         trainerTicket?.ticketId,
@@ -276,6 +271,56 @@ describe("Coordinador de colas Raids PoGo", () => {
     });
     expect(confirmation.body.status).toBe("CONFIRMED");
     expect(Number(confirmation.body.hostDeadline)).toBeGreaterThan(Date.now());
+  });
+
+  it("cierra una sala a los 45 minutos aunque esté incompleta y conserva la secuencia prioritaria", async () => {
+    await post(stub, "forty-five-host", {
+      action: "host", bossId: "forty-five-boss", requiredParticipants: 2,
+    });
+    const joined = await post(stub, "forty-five-trainer", {
+      action: "join", bossId: "forty-five-boss",
+    });
+    const trainerStatus = await post(stub, "forty-five-trainer", { action: "myStatus" });
+    const trainerTicket = (trainerStatus.body.tickets as Array<Record<string, unknown>>)[0];
+    await post(stub, "forty-five-trainer", {
+      action: "confirmFriendRequest", ticketId: trainerTicket?.ticketId,
+    });
+
+    const originalSequence = await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec<{ seq: number }>(
+        "SELECT seq FROM tickets WHERE id=?",
+        joined.body.ticketId,
+      ).one().seq,
+    );
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE raid_sessions SET created_at=? WHERE host_uid=?",
+        Date.now() - 45 * 60_000 - 1,
+        "forty-five-host",
+      );
+    });
+
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+
+    const hostAfterExpiry = await post(stub, "forty-five-host", { action: "myStatus" });
+    const hostTicket = (hostAfterExpiry.body.tickets as Array<Record<string, unknown>>)
+      .find((ticket) => ticket.kind === "HOST");
+    expect(hostTicket?.status).toBe("EXPIRED");
+    expect(hostTicket?.sessionStatus).toBe("EXPIRED");
+
+    const trainerAfterExpiry = await post(stub, "forty-five-trainer", { action: "myStatus" });
+    const returnedTicket = (trainerAfterExpiry.body.tickets as Array<Record<string, unknown>>)[0];
+    expect(returnedTicket?.ticketId).toBe(joined.body.ticketId);
+    expect(returnedTicket?.status).toBe("PRIORITY");
+    expect(returnedTicket?.sessionId).toBeUndefined();
+
+    const preservedSequence = await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec<{ seq: number }>(
+        "SELECT seq FROM tickets WHERE id=?",
+        joined.body.ticketId,
+      ).one().seq,
+    );
+    expect(preservedSequence).toBe(originalSequence);
   });
 
   it("devuelve prioridad a quien confirmó si el anfitrión vence", async () => {
