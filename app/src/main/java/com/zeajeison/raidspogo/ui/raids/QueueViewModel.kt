@@ -11,6 +11,7 @@ import com.zeajeison.raidspogo.data.raids.QueueTopRaid
 import com.zeajeison.raidspogo.data.raids.QueueUserStatus
 import com.zeajeison.raidspogo.data.profile.TrainerProfile
 import com.zeajeison.raidspogo.data.profile.TrainerProfileRepository
+import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -63,7 +64,7 @@ class QueueViewModel(
     private var started = false
     private var connectionGeneration = 0
     private val profileRepository = TrainerProfileRepository()
-    private val requestedProfileUids = mutableSetOf<String>()
+    private val profileListeners = mutableMapOf<String, ListenerRegistration>()
 
     fun start() {
         if (disposed || started) return
@@ -107,6 +108,7 @@ class QueueViewModel(
         statusRefreshJob = null
         repository.disconnect(socket)
         socket = null
+        removeProfileListeners()
         _uiState.value = _uiState.value.copy(isConnected = false)
     }
 
@@ -263,22 +265,38 @@ class QueueViewModel(
                 if (ticket.kind == "HOST") ticket.participants.map { it.uid }
                 else listOfNotNull(ticket.hostUid)
             }
-            .distinct()
-            .filter { it !in requestedProfileUids }
-        if (assignedUids.isNotEmpty()) {
-            requestedProfileUids.addAll(assignedUids)
-            viewModelScope.launch {
-                runCatching { profileRepository.loadProfiles(assignedUids) }
-                    .onSuccess { loaded ->
-                        _uiState.value = _uiState.value.copy(
-                            profiles = _uiState.value.profiles + loaded
-                        )
-                    }
-                    .onFailure {
-                        requestedProfileUids.removeAll(assignedUids.toSet())
-                    }
+            .filter { it.isNotBlank() }
+            .toSet()
+
+        syncProfileListeners(assignedUids)
+    }
+
+    private fun syncProfileListeners(assignedUids: Set<String>) {
+        val noLongerAssigned = profileListeners.keys - assignedUids
+        noLongerAssigned.forEach { uid ->
+            profileListeners.remove(uid)?.remove()
+            val updatedProfiles = _uiState.value.profiles.toMutableMap()
+            updatedProfiles.remove(uid)
+            _uiState.value = _uiState.value.copy(profiles = updatedProfiles)
+        }
+
+        val newAssignments = assignedUids - profileListeners.keys
+        newAssignments.forEach { uid ->
+            profileListeners[uid] = profileRepository.listenToProfile(uid) { profile ->
+                val updatedProfiles = _uiState.value.profiles.toMutableMap()
+                if (profile == null) {
+                    updatedProfiles.remove(uid)
+                } else {
+                    updatedProfiles[uid] = profile
+                }
+                _uiState.value = _uiState.value.copy(profiles = updatedProfiles)
             }
         }
+    }
+
+    private fun removeProfileListeners() {
+        profileListeners.values.forEach { it.remove() }
+        profileListeners.clear()
     }
 
     private fun scheduleReconnect() {
@@ -308,6 +326,7 @@ class QueueViewModel(
         statusRefreshJob?.cancel()
         repository.disconnect(socket)
         socket = null
+        removeProfileListeners()
         super.onCleared()
     }
 }
