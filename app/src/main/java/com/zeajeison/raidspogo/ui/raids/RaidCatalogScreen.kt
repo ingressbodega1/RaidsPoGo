@@ -548,11 +548,13 @@ private fun QueueCardControls(
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(counts.trainersWaiting.toString(), color = RaidBlue, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("Entrenadores", color = Color.White, style = MaterialTheme.typography.labelSmall)
             Text("En cola", color = RaidMuted, style = MaterialTheme.typography.labelSmall)
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(counts.hostsWaiting.toString(), color = RaidGreen, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text("En cola", color = RaidMuted, style = MaterialTheme.typography.labelSmall)
+            Text(counts.openRoomsCount.toString(), color = RaidGreen, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("Salas", color = Color.White, style = MaterialTheme.typography.labelSmall)
+            Text("Abiertas", color = RaidMuted, style = MaterialTheme.typography.labelSmall)
         }
     }
 
@@ -644,7 +646,6 @@ private fun QueueTicketPanel(
                             color = RaidGreen,
                             fontWeight = FontWeight.Bold
                         )
-                        Text("La posición se actualiza automáticamente cada 30 segundos.", color = RaidMuted, style = MaterialTheme.typography.labelSmall)
                         ticket.hostQueueDeadline?.let { QueueCountdown(it, "Límite de sala (45 minutos)", warningAtSeconds = 5 * 60L) }
                     }
                     OutlinedButton(
@@ -807,7 +808,7 @@ private fun QueueTicketPanel(
                     }
                     if (ticket.confirmationStatus == "PENDING") {
                         ticket.confirmDeadline?.let { QueueCountdown(it, "Tiempo para confirmar amistad") }
-                        Text("Agrega al anfitrión como amigo antes que termine el tiempo.", color = RaidMuted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Agregar al anfitrión como amigo antes que se agote el tiempo", color = RaidMuted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Button(
                             onClick = { viewModel.confirmFriendRequest(ticket.ticketId) },
                             modifier = Modifier.fillMaxWidth(),

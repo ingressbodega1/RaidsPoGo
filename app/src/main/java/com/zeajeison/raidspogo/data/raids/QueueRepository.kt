@@ -19,7 +19,8 @@ import java.util.concurrent.TimeUnit
 data class QueueBossCount(
     val bossId: String,
     val trainersWaiting: Int,
-    val hostsWaiting: Int
+    val hostsWaiting: Int,
+    val openRoomsCount: Int
 )
 
 data class QueueHostEvaluation(
@@ -315,7 +316,8 @@ class QueueRepository(
     private fun parseCount(value: JSONObject) = QueueBossCount(
         bossId = value.optString("bossId"),
         trainersWaiting = value.optInt("trainersWaiting"),
-        hostsWaiting = value.optInt("hostsWaiting")
+        hostsWaiting = value.optInt("hostsWaiting"),
+        openRoomsCount = value.optInt("openRoomsCount")
     )
 
     private fun parseTopRaids(array: JSONArray?): List<QueueTopRaid> {
