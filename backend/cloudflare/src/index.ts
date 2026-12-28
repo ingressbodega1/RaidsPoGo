@@ -49,7 +49,7 @@ const MAX_ACTIVE_TICKETS_PER_USER = 20;
 const MAX_WEBSOCKETS_PER_USER = 2;
 const TRAINER_CONFIRM_MS = 120_000;
 const HOST_DEADLINE_MS = 180_000;
-const HOST_QUEUE_MAX_MS = 60 * 60_000;
+const HOST_QUEUE_MAX_MS = 45 * 60_000;
 const MAX_DAILY_NEW_TICKETS = 10_000;
 const MAX_DAILY_TRACKED_MUTATIONS = 19_000;
 const MAX_DAILY_NEW_MUTATIONS = 12_000;
@@ -1203,8 +1203,8 @@ export class QueueCoordinator extends DurableObject<Env> {
         this.markBoss(host.boss_id);
       }
       const expiredHosts = this.ctx.storage.sql.exec<SessionRow>(
-        "SELECT * FROM raid_sessions WHERE status='ACTIVE' AND host_deadline>0 AND host_deadline<=?",
-        now,
+        "SELECT * FROM raid_sessions WHERE status='ACTIVE' AND (created_at+?<=? OR (host_deadline>0 AND host_deadline<=?))",
+        HOST_QUEUE_MAX_MS, now, now,
       ).toArray();
       if (expiredHosts.length > 0) changed = true;
       for (const session of expiredHosts) {
@@ -1218,26 +1218,17 @@ export class QueueCoordinator extends DurableObject<Env> {
         );
         this.markBoss(session.boss_id);
         this.markStatus(session.host_uid);
-        const stillPending = this.ctx.storage.sql.exec<{ ticket_id: string; uid: string }>(
-          "SELECT ticket_id,uid FROM session_members WHERE session_id=? AND status='PENDING'",
+        const participants = this.ctx.storage.sql.exec<{ ticket_id: string; uid: string }>(
+          "SELECT ticket_id,uid FROM session_members WHERE session_id=?",
           session.id,
         ).toArray();
-        for (const member of stillPending) {
+        for (const member of participants) {
           this.markStatus(member.uid);
+          // La expiración de la sala no es responsabilidad del participante:
+          // conserva su ticket y secuencia originales al volver a prioridad.
           this.ctx.storage.sql.exec(
-            "UPDATE tickets SET status='EXPIRED',updated_at=? WHERE id=? AND status='ASSIGNED'",
+            "UPDATE tickets SET status='PRIORITY',session_id=NULL,updated_at=? WHERE id=? AND status='ASSIGNED'",
             now, member.ticket_id,
-          );
-        }
-        const confirmed = this.ctx.storage.sql.exec<{ ticket_id: string; uid: string }>(
-          "SELECT m.ticket_id,m.uid FROM session_members m JOIN tickets t ON t.id=m.ticket_id WHERE m.session_id=? AND m.status='CONFIRMED' ORDER BY t.seq ASC",
-          session.id,
-        ).toArray();
-        for (const member of confirmed) {
-          this.markStatus(member.uid);
-          this.ctx.storage.sql.exec(
-            "UPDATE tickets SET status='PRIORITY',session_id=NULL,seq=?,updated_at=? WHERE id=?",
-            this.nextSequence(), now, member.ticket_id,
           );
         }
         this.ctx.storage.sql.exec("DELETE FROM session_members WHERE session_id=?", session.id);
@@ -1392,8 +1383,8 @@ export class QueueCoordinator extends DurableObject<Env> {
 
   private async scheduleNextAlarm(): Promise<void> {
     const row = this.ctx.storage.sql.exec<{ next_at: number | null }>(
-      "SELECT MIN(value) AS next_at FROM (SELECT MIN(confirm_deadline) AS value FROM session_members WHERE status='PENDING' UNION ALL SELECT MIN(host_deadline) AS value FROM raid_sessions WHERE status='ACTIVE' AND host_deadline>0 UNION ALL SELECT MIN(created_at+?) AS value FROM tickets WHERE kind='HOST' AND status='WAITING')",
-      HOST_QUEUE_MAX_MS,
+      "SELECT MIN(value) AS next_at FROM (SELECT MIN(confirm_deadline) AS value FROM session_members WHERE status='PENDING' UNION ALL SELECT MIN(host_deadline) AS value FROM raid_sessions WHERE status='ACTIVE' AND host_deadline>0 UNION ALL SELECT MIN(created_at+?) AS value FROM tickets WHERE kind='HOST' AND status='WAITING' UNION ALL SELECT MIN(created_at+?) AS value FROM raid_sessions WHERE status='ACTIVE')",
+      HOST_QUEUE_MAX_MS, HOST_QUEUE_MAX_MS,
     ).one();
     const nextAt = row.next_at;
     const current = await this.ctx.storage.getAlarm();
