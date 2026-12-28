@@ -195,6 +195,7 @@ describe("Coordinador de colas Raids PoGo", () => {
         Date.now() - 1,
         ticket?.ticketId,
       );
+      state.storage.setAlarm(Date.now() - 1);
     });
     expect(await runDurableObjectAlarm(stub)).toBe(true);
 
@@ -237,6 +238,7 @@ describe("Coordinador de colas Raids PoGo", () => {
         Date.now() - 1,
         trainerTicket?.ticketId,
       );
+      state.storage.setAlarm(Date.now() - 1);
     });
 
     expect(await runDurableObjectAlarm(stub)).toBe(true);
