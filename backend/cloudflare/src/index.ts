@@ -565,8 +565,8 @@ export class QueueCoordinator extends DurableObject<Env> {
             requestedParticipants: ticket.requested_count,
             queuePosition: ticket.kind === "HOST" && ticket.status === "WAITING"
               ? this.ctx.storage.sql.exec<{ position: number }>(
-                  "SELECT COUNT(*) AS position FROM tickets WHERE boss_id=? AND kind='HOST' AND status='WAITING' AND seq<=?",
-                  ticket.boss_id, ticket.seq,
+                  "SELECT (SELECT COUNT(*) FROM raid_sessions s WHERE s.boss_id=? AND s.status='ACTIVE' AND (SELECT COUNT(*) FROM session_members m WHERE m.session_id=s.id AND m.status IN ('PENDING','CONFIRMED')) < s.requested_count) + (SELECT COUNT(*) FROM tickets h WHERE h.boss_id=? AND h.kind='HOST' AND h.status='WAITING' AND h.seq<=?) AS position",
+                  ticket.boss_id, ticket.boss_id, ticket.seq,
                 ).one().position
               : null,
             hostQueueDeadline: ticket.kind === "HOST" ? Number(ticket.created_at) + HOST_QUEUE_MAX_MS : null,
@@ -616,6 +616,12 @@ export class QueueCoordinator extends DurableObject<Env> {
             sessionStatus: session.status,
             hostDeadline: session.host_deadline,
             hostQueueDeadline: session.created_at + HOST_QUEUE_MAX_MS,
+            queuePosition: session.status === "ACTIVE"
+              ? this.ctx.storage.sql.exec<{ position: number }>(
+                  "SELECT COUNT(*) AS position FROM raid_sessions s WHERE s.boss_id=? AND s.status='ACTIVE' AND (SELECT COUNT(*) FROM session_members m WHERE m.session_id=s.id AND m.status IN ('PENDING','CONFIRMED')) < s.requested_count AND s.created_at<=?",
+                  session.boss_id, session.created_at,
+                ).one().position
+              : null,
             requestedParticipants: session.requested_count,
             weather: ticket.weather ?? "SIN_CLIMA",
             gymTeam: ticket.gym_team ?? "NEUTRAL",
