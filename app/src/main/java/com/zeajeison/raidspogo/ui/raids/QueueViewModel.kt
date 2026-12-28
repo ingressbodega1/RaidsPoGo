@@ -92,7 +92,8 @@ class QueueViewModel(
                 }
                 .onFailure { error ->
                     _uiState.value = _uiState.value.copy(
-                        errorMessage = error.message ?: "No fue posible actualizar las estadísticas."
+                        errorMessage = if (isTechnicalNetworkError(error.message.orEmpty())) null
+                        else error.message ?: "No fue posible actualizar las estadísticas."
                     )
                 }
         }
