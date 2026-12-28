@@ -645,7 +645,7 @@ private fun QueueTicketPanel(
                             fontWeight = FontWeight.Bold
                         )
                         Text("La posición se actualiza automáticamente cada 30 segundos.", color = RaidMuted, style = MaterialTheme.typography.labelSmall)
-                        ticket.hostQueueDeadline?.let { QueueCountdown(it, "Límite de espera (60 minutos)") }
+                        ticket.hostQueueDeadline?.let { QueueCountdown(it, "Límite de sala (45 minutos)", warningAtSeconds = 5 * 60L) }
                     }
                     OutlinedButton(
                         onClick = { viewModel.leave(ticket.ticketId) },
@@ -976,7 +976,11 @@ private fun ParticipantHostReviewCard(
 }
 
 @Composable
-private fun QueueCountdown(deadline: Long, label: String) {
+private fun QueueCountdown(
+    deadline: Long,
+    label: String,
+    warningAtSeconds: Long = 0L
+) {
     var now by remember(deadline) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(deadline) {
         while (now < deadline) {
@@ -985,12 +989,21 @@ private fun QueueCountdown(deadline: Long, label: String) {
         }
     }
     val seconds = ((deadline - now).coerceAtLeast(0L) + 999L) / 1_000L
+    val showWarning = warningAtSeconds > 0L && seconds in 1L..warningAtSeconds
     Text(
         "$label: ${seconds}s",
-        color = if (seconds <= 10) Color(0xFFFFA36B) else RaidMuted,
+        color = if (showWarning || seconds <= 10L) Color(0xFFFFA36B) else RaidMuted,
         style = MaterialTheme.typography.bodySmall,
         fontWeight = FontWeight.Medium
     )
+    if (showWarning) {
+        Text(
+            "Aviso: la sala se cerrará automáticamente al cumplir 45 minutos.",
+            color = Color(0xFFFFA36B),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
 }
 
 
