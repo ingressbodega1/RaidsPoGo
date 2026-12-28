@@ -655,6 +655,18 @@ private fun QueueTicketPanel(
                 }
                 ticket.status == "ASSIGNED" && ticket.kind == "HOST" -> {
                     Text("Tu sala está abierta: ${ticket.participants.size} de ${ticket.requestedParticipants} entrenadores asignados.", color = RaidGreen, fontWeight = FontWeight.Bold)
+                    if (ticket.participants.size < ticket.requestedParticipants) {
+                        Text(
+                            "Posición en la cola: ${ticket.queuePosition ?: "Actualizando…"}",
+                            color = RaidGreen,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "Tu sala conserva esta posición hasta completar los participantes.",
+                            color = RaidMuted,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     Text("Clima ${weatherEmoji(ticket.weather)}", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
