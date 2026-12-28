@@ -20,7 +20,7 @@ data class QueueBossCount(
     val bossId: String,
     val trainersWaiting: Int,
     val hostsWaiting: Int,
-    val openRoomsCount: Int
+    val openRoomsCount: Int = 0
 )
 
 data class QueueHostEvaluation(
