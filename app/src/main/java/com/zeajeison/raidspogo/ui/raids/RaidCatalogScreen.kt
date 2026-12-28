@@ -655,6 +655,9 @@ private fun QueueTicketPanel(
                 }
                 ticket.status == "ASSIGNED" && ticket.kind == "HOST" -> {
                     Text("Tu sala está abierta: ${ticket.participants.size} de ${ticket.requestedParticipants} entrenadores asignados.", color = RaidGreen, fontWeight = FontWeight.Bold)
+                    ticket.hostQueueDeadline?.let {
+                        QueueCountdown(it, "Límite de sala (45 minutos)", warningAtSeconds = 5 * 60L)
+                    }
                     if (ticket.participants.size < ticket.requestedParticipants) {
                         Text(
                             "Posición en la cola: ${ticket.queuePosition ?: "Actualizando…"}",
