@@ -618,9 +618,9 @@ export class QueueCoordinator extends DurableObject<Env> {
             hostQueueDeadline: session.created_at + HOST_QUEUE_MAX_MS,
             queuePosition: session.status === "ACTIVE"
               ? this.ctx.storage.sql.exec<{ position: number }>(
-                  "SELECT COUNT(*) AS position FROM raid_sessions s WHERE s.boss_id=? AND s.status='ACTIVE' AND (SELECT COUNT(*) FROM session_members m WHERE m.session_id=s.id AND m.status IN ('PENDING','CONFIRMED')) < s.requested_count AND s.created_at<=?",
-                  session.boss_id, session.created_at,
-                ).one().position
+                  "SELECT COUNT(*) AS position FROM raid_sessions s JOIN tickets h ON h.id=s.host_ticket_id WHERE s.boss_id=? AND s.status='ACTIVE' AND (SELECT COUNT(*) FROM session_members m WHERE m.session_id=s.id AND m.status IN ('PENDING','CONFIRMED')) < s.requested_count AND h.seq<=(SELECT seq FROM tickets WHERE id=?)",
+                  session.boss_id, session.host_ticket_id,
+                ).one().position || null
               : null,
             requestedParticipants: session.requested_count,
             weather: ticket.weather ?? "SIN_CLIMA",
