@@ -781,6 +781,12 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(partialRoom?.hostDeadline).toBe(0);
     expect(partialRoom?.participants).toHaveLength(1);
 
+    const prematureClose = await post(stub, "incomplete-host", {
+      action: "invitationSent", sessionId: partialRoom?.sessionId,
+    });
+    expect(prematureClose.statusCode).toBe(409);
+    expect(String(prematureClose.body.error)).toContain("todos los participantes deben confirmar");
+
     await post(stub, "incomplete-two", { action: "join", bossId: "incomplete-room" });
     const secondStatus = await post(stub, "incomplete-two", { action: "myStatus" });
     const secondTicket = (secondStatus.body.tickets as Array<Record<string, unknown>>)[0];
