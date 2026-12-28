@@ -273,6 +273,29 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(Number(confirmation.body.hostDeadline)).toBeGreaterThan(Date.now());
   });
 
+  it("mantiene los 45 minutos desde que el anfitrión entró a la cola aunque se asigne después", async () => {
+    await post(stub, "queue-age-host", {
+      action: "host", bossId: "queue-age-boss", requiredParticipants: 1,
+    });
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE tickets SET created_at=? WHERE uid=? AND kind='HOST'",
+        Date.now() - 44 * 60_000,
+        "queue-age-host",
+      );
+    });
+
+    await post(stub, "queue-age-trainer", {
+      action: "join", bossId: "queue-age-boss",
+    });
+    const hostStatus = await post(stub, "queue-age-host", { action: "myStatus" });
+    const hostTicket = (hostStatus.body.tickets as Array<Record<string, unknown>>)
+      .find((ticket) => ticket.kind === "HOST");
+    const deadline = Number(hostTicket?.hostQueueDeadline);
+    expect(deadline).toBeGreaterThan(Date.now() + 55_000);
+    expect(deadline).toBeLessThan(Date.now() + 65_000);
+  });
+
   it("cierra una sala a los 45 minutos aunque esté incompleta y conserva la secuencia prioritaria", async () => {
     await post(stub, "forty-five-host", {
       action: "host", bossId: "forty-five-boss", requiredParticipants: 2,
