@@ -176,7 +176,7 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(duplicate.body.ticketId).toBe(first.body.ticketId);
   });
 
-  it("conserva la posición del participante cuando vence el plazo de confirmación", async () => {
+  it("expulsa de la cola al participante que no confirma la solicitud de amistad", async () => {
     await post(stub, "late-trainer", { action: "join", bossId: "giratina" });
     await post(stub, "host-late", {
       action: "host",
@@ -201,7 +201,7 @@ describe("Coordinador de colas Raids PoGo", () => {
     const after = await post(stub, "late-trainer", { action: "myStatus" });
     const afterTickets = after.body.tickets as Array<Record<string, unknown>>;
     expect(afterTickets[0]?.ticketId).toBe(ticket?.ticketId);
-    expect(afterTickets[0]?.status).toBe("PRIORITY");
+    expect(afterTickets[0]?.status).toBe("EXPIRED");
     expect(afterTickets[0]?.sessionId).toBeUndefined();
 
     const hostAfterExpiry = await post(stub, "host-late", { action: "myStatus" });
@@ -216,12 +216,11 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(retry.statusCode).toBe(409);
 
     const rejoin = await post(stub, "late-trainer", { action: "join", bossId: "giratina" });
-    expect(rejoin.body.duplicate).toBe(true);
-    expect(rejoin.body.ticketId).toBe(ticket?.ticketId);
-    expect(rejoin.body.status).toBe("PRIORITY");
+    expect(rejoin.body.duplicate).toBe(false);
+    expect(rejoin.body.ticketId).not.toBe(ticket?.ticketId);
   });
 
-  it("mantiene abierta la sala y respeta la prioridad del participante cuyo plazo venció", async () => {
+  it("expulsa al participante que no confirma y ofrece su cupo al siguiente entrenador", async () => {
     await post(stub, "persistent-host", {
       action: "host", bossId: "persistent-room", requiredParticipants: 1,
     });
@@ -242,35 +241,23 @@ describe("Coordinador de colas Raids PoGo", () => {
 
     expect(await runDurableObjectAlarm(stub)).toBe(true);
 
-    const hostAfterTimeout = await post(stub, "persistent-host", { action: "myStatus" });
-    const hostTicketAfterTimeout = (hostAfterTimeout.body.tickets as Array<Record<string, unknown>>)
-      .find((ticket) => ticket.kind === "HOST");
-    expect(hostTicketAfterTimeout?.status).toBe("ASSIGNED");
-    expect(hostTicketAfterTimeout?.sessionStatus).toBe("ACTIVE");
-    expect(hostTicketAfterTimeout?.participants).toEqual([]);
+    const expiredStatus = await post(stub, "expired-room-trainer", { action: "myStatus" });
+    const expiredTicket = (expiredStatus.body.tickets as Array<Record<string, unknown>>)[0];
+    expect(expiredTicket?.ticketId).toBe(trainerTicket?.ticketId);
+    expect(expiredTicket?.status).toBe("EXPIRED");
+    expect(expiredTicket?.sessionId).toBeUndefined();
 
     const replacement = await post(stub, "replacement-trainer", {
       action: "join", bossId: "persistent-room",
     });
-    expect(replacement.body.status).toBe("WAITING");
+    expect(replacement.body.status).toBe("ASSIGNED");
 
-    const originalTrainerStatus = await post(stub, "expired-room-trainer", { action: "myStatus" });
-    const originalTrainerTicket = (originalTrainerStatus.body.tickets as Array<Record<string, unknown>>)[0];
-    expect(originalTrainerTicket?.ticketId).toBe(trainerTicket?.ticketId);
-    expect(originalTrainerTicket?.status).toBe("ASSIGNED");
-
-    const hostWithOriginalTrainer = await post(stub, "persistent-host", { action: "myStatus" });
-    const activeRoom = (hostWithOriginalTrainer.body.tickets as Array<Record<string, unknown>>)
+    const hostAfterReplacement = await post(stub, "persistent-host", { action: "myStatus" });
+    const activeRoom = (hostAfterReplacement.body.tickets as Array<Record<string, unknown>>)
       .find((ticket) => ticket.kind === "HOST");
     expect(activeRoom?.sessionStatus).toBe("ACTIVE");
     expect((activeRoom?.participants as Array<{ uid: string }>).map((member) => member.uid))
-      .toEqual(["expired-room-trainer"]);
-
-    const confirmation = await post(stub, "expired-room-trainer", {
-      action: "confirmFriendRequest", ticketId: originalTrainerTicket?.ticketId,
-    });
-    expect(confirmation.body.status).toBe("CONFIRMED");
-    expect(Number(confirmation.body.hostDeadline)).toBeGreaterThan(Date.now());
+      .toEqual(["replacement-trainer"]);
   });
 
   it("mantiene los 45 minutos desde que el anfitrión entró a la cola aunque se asigne después", async () => {
@@ -602,6 +589,49 @@ describe("Coordinador de colas Raids PoGo", () => {
       headers: { "x-authenticated-uid": "host-partial" },
     })).json() as { topRaids: Array<{ bossId: string; activeRoomsCount: number }> };
     expect(snapshot.topRaids[0]).toMatchObject({ bossId: "lugia-partial", activeRoomsCount: 1 });
+  });
+
+  it("cuenta solo salas en espera o activas con solicitudes de amistad pendientes", async () => {
+    const bossId = "open-room-counter";
+    await post(stub, "counter-host", {
+      action: "host", bossId, requiredParticipants: 1,
+    });
+
+    const waitingSnapshot = await (await stub.fetch("https://queue.test/api/queue", {
+      headers: { "x-authenticated-uid": "counter-host" },
+    })).json() as {
+      bosses: Array<{ bossId: string; openRoomsCount: number }>;
+      topRaids: Array<{ bossId: string; activeRoomsCount: number }>;
+    };
+    expect(waitingSnapshot.bosses.find((item) => item.bossId === bossId)?.openRoomsCount).toBe(1);
+
+    const joined = await post(stub, "counter-trainer", { action: "join", bossId });
+    expect(joined.body.status).toBe("ASSIGNED");
+    const activeSnapshot = await (await stub.fetch("https://queue.test/api/queue", {
+      headers: { "x-authenticated-uid": "counter-host" },
+    })).json() as {
+      bosses: Array<{ bossId: string; openRoomsCount: number }>;
+      topRaids: Array<{ bossId: string; activeRoomsCount: number }>;
+    };
+    expect(activeSnapshot.bosses.find((item) => item.bossId === bossId)?.openRoomsCount).toBe(1);
+
+    const confirmation = await post(stub, "counter-trainer", {
+      action: "confirmFriendRequest", ticketId: joined.body.ticketId,
+    });
+    expect(confirmation.body.status).toBe("CONFIRMED");
+    const confirmedSnapshot = await (await stub.fetch("https://queue.test/api/queue", {
+      headers: { "x-authenticated-uid": "counter-host" },
+    })).json() as {
+      bosses: Array<{ bossId: string; openRoomsCount: number }>;
+      topRaids: Array<{ bossId: string; activeRoomsCount: number }>;
+    };
+    expect(confirmedSnapshot.bosses.find((item) => item.bossId === bossId)?.openRoomsCount ?? 0).toBe(0);
+    expect(confirmedSnapshot.topRaids.some((item) => item.bossId === bossId)).toBe(false);
+
+    const closed = await post(stub, "counter-host", {
+      action: "invitationSent", sessionId: confirmation.body.sessionId,
+    });
+    expect(closed.body.status).toBe("CLOSED");
   });
 
   it("mantiene la sala incompleta en posición 1 aunque los participantes entren y salgan", async () => {

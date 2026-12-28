@@ -484,6 +484,7 @@ export class QueueCoordinator extends DurableObject<Env> {
         case "confirmFriendRequest":
           if (typeof body.ticketId !== "string") return json({ error: "Solicitud inválida." }, 400);
           result = this.confirm(uid, body.ticketId);
+          countsChanged = true;
           break;
         case "invitationSent":
           if (typeof body.sessionId !== "string") return json({ error: "Sala inválida." }, 400);
@@ -797,8 +798,8 @@ export class QueueCoordinator extends DurableObject<Env> {
   }
 
   private confirm(uid: string, ticketId: string): unknown {
-    const member = this.ctx.storage.sql.exec<{ session_id: string; status: string; confirm_deadline: number; host_uid: string; requested_count: number }>(
-      "SELECT m.session_id,m.status,m.confirm_deadline,s.host_uid,s.requested_count FROM session_members m JOIN raid_sessions s ON s.id=m.session_id WHERE m.ticket_id=? AND m.uid=? AND s.status='ACTIVE'",
+    const member = this.ctx.storage.sql.exec<{ session_id: string; status: string; confirm_deadline: number; host_uid: string; requested_count: number; boss_id: string }>(
+      "SELECT m.session_id,m.status,m.confirm_deadline,s.host_uid,s.requested_count,s.boss_id FROM session_members m JOIN raid_sessions s ON s.id=m.session_id WHERE m.ticket_id=? AND m.uid=? AND s.status='ACTIVE'",
       ticketId, uid,
     ).toArray()[0];
     if (!member) throw new Error("No existe una asignación activa para esta solicitud.");
@@ -834,6 +835,7 @@ export class QueueCoordinator extends DurableObject<Env> {
     });
     this.markStatus(uid);
     this.markStatus(member.host_uid);
+    if (hostDeadline > 0) this.markBoss(member.boss_id);
     return {
       status: "CONFIRMED",
       sessionId: member.session_id,
@@ -1174,22 +1176,19 @@ export class QueueCoordinator extends DurableObject<Env> {
         this.markStatus(member.uid);
         if (session) this.markStatus(session.host_uid);
         this.ctx.storage.sql.exec(
-          "UPDATE tickets SET status='PRIORITY',session_id=NULL,updated_at=? WHERE id=? AND status='ASSIGNED'",
+          "UPDATE tickets SET status='EXPIRED',session_id=NULL,updated_at=? WHERE id=? AND status='ASSIGNED'",
           now, member.ticket_id,
         );
         this.ctx.storage.sql.exec("DELETE FROM session_members WHERE ticket_id=?", member.ticket_id);
         if (session) {
-          // El participante conserva su ticket y seq originales: vuelve a la cola
-          // con prioridad, sin perder el lugar que ya había ganado.
+          // Si no confirmó la solicitud de amistad dentro del plazo, queda
+          // expulsado de la cola y su cupo se ofrece al siguiente entrenador.
           this.ctx.storage.sql.exec(
             "UPDATE raid_sessions SET host_deadline=0 WHERE id=? AND status='ACTIVE'",
             member.session_id,
           );
           this.markBoss(session.boss_id);
-          // Rellenar el cupo con el siguiente entrenador, sin reasignar
-          // inmediatamente al participante que acaba de vencer. Su ticket
-          // conserva la prioridad y el número de secuencia original.
-          this.matchBoss(session.boss_id, now, member.ticket_id);
+          this.matchBoss(session.boss_id, now);
         }
       }
        const expiredWaitingHosts = this.ctx.storage.sql.exec<TicketRow>(
@@ -1249,7 +1248,7 @@ export class QueueCoordinator extends DurableObject<Env> {
   }
 
   private snapshot(): {
-    bosses: Array<{ bossId: string; trainersWaiting: number; hostsWaiting: number }>;
+    bosses: Array<{ bossId: string; trainersWaiting: number; hostsWaiting: number; openRoomsCount: number }>;
     topRaids: Array<{ bossId: string; activeRoomsCount: number }>;
   } {
     const rows = this.ctx.storage.sql.exec<{
@@ -1257,15 +1256,24 @@ export class QueueCoordinator extends DurableObject<Env> {
     }>(
       "SELECT boss_id,kind,COUNT(*) AS count FROM tickets WHERE status IN ('WAITING','PRIORITY') GROUP BY boss_id,kind",
     ).toArray();
-    const map = new Map<string, { bossId: string; trainersWaiting: number; hostsWaiting: number }>();
+    const map = new Map<string, { bossId: string; trainersWaiting: number; hostsWaiting: number; openRoomsCount: number }>();
     for (const row of rows) {
-      const item = map.get(row.boss_id) ?? { bossId: row.boss_id, trainersWaiting: 0, hostsWaiting: 0 };
+      const item = map.get(row.boss_id) ?? { bossId: row.boss_id, trainersWaiting: 0, hostsWaiting: 0, openRoomsCount: 0 };
       if (row.kind === "TRAINER") item.trainersWaiting = row.count;
       if (row.kind === "HOST") item.hostsWaiting = row.count;
       map.set(row.boss_id, item);
     }
+    // Una sala deja de contarse como abierta cuando todos confirman la solicitud de amistad.
+    const openRoomRows = this.ctx.storage.sql.exec<{ boss_id: string; count: number }>(
+      "SELECT t.boss_id,COUNT(*) AS count FROM tickets t LEFT JOIN raid_sessions s ON s.id=t.session_id WHERE t.kind='HOST' AND (t.status='WAITING' OR (t.status='ASSIGNED' AND s.status='ACTIVE' AND s.host_deadline=0)) GROUP BY t.boss_id",
+    ).toArray();
+    for (const row of openRoomRows) {
+      const item = map.get(row.boss_id) ?? { bossId: row.boss_id, trainersWaiting: 0, hostsWaiting: 0, openRoomsCount: 0 };
+      item.openRoomsCount = row.count;
+      map.set(row.boss_id, item);
+    }
     const topRaids = this.ctx.storage.sql.exec<{ boss_id: string; active_rooms_count: number }>(
-      "SELECT boss_id,COUNT(*) AS active_rooms_count FROM tickets WHERE kind='HOST' AND status IN ('WAITING','ASSIGNED') GROUP BY boss_id ORDER BY active_rooms_count DESC,boss_id ASC LIMIT 3",
+      "SELECT t.boss_id,COUNT(*) AS active_rooms_count FROM tickets t LEFT JOIN raid_sessions s ON s.id=t.session_id WHERE t.kind='HOST' AND (t.status='WAITING' OR (t.status='ASSIGNED' AND s.status='ACTIVE' AND s.host_deadline=0)) GROUP BY t.boss_id ORDER BY active_rooms_count DESC,t.boss_id ASC LIMIT 3",
     ).toArray().map((row) => ({ bossId: row.boss_id, activeRoomsCount: row.active_rooms_count }));
     return { bosses: [...map.values()], topRaids };
   }
@@ -1279,17 +1287,21 @@ export class QueueCoordinator extends DurableObject<Env> {
   }
 
   private countForBoss(bossId: string): {
-    bossId: string; trainersWaiting: number; hostsWaiting: number;
+    bossId: string; trainersWaiting: number; hostsWaiting: number; openRoomsCount: number;
   } {
     const rows = this.ctx.storage.sql.exec<{ kind: string; count: number }>(
       "SELECT kind,COUNT(*) AS count FROM tickets WHERE boss_id=? AND status IN ('WAITING','PRIORITY') GROUP BY kind",
       bossId,
     ).toArray();
-    const result = { bossId, trainersWaiting: 0, hostsWaiting: 0 };
+    const result = { bossId, trainersWaiting: 0, hostsWaiting: 0, openRoomsCount: 0 };
     for (const row of rows) {
       if (row.kind === "TRAINER") result.trainersWaiting = row.count;
       if (row.kind === "HOST") result.hostsWaiting = row.count;
     }
+    result.openRoomsCount = this.ctx.storage.sql.exec<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM tickets t LEFT JOIN raid_sessions s ON s.id=t.session_id WHERE t.boss_id=? AND t.kind='HOST' AND (t.status='WAITING' OR (t.status='ASSIGNED' AND s.status='ACTIVE' AND s.host_deadline=0))",
+      bossId,
+    ).one().count;
     return result;
   }
 
