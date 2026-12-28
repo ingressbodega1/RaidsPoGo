@@ -99,9 +99,11 @@ class TrainerCustomizationRepository(
             )
         } else decoded
 
+        // WebP con pérdida conserva el canal alfa; JPEG lo elimina y convierte
+        // las zonas transparentes en un fondo opaco (a menudo negro).
         fun encode(bitmap: Bitmap, quality: Int): ByteArray =
             ByteArrayOutputStream().use { output ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)
+                bitmap.compress(Bitmap.CompressFormat.WEBP, quality, output)
                 output.toByteArray()
             }
 
