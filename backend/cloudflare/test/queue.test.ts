@@ -536,6 +536,65 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(snapshot.topRaids[0]).toMatchObject({ bossId: "lugia-partial", activeRoomsCount: 1 });
   });
 
+  it("mantiene la sala incompleta en posición 1 aunque los participantes entren y salgan", async () => {
+    const bossId = "priority-room-position";
+    await post(stub, "priority-host-one", {
+      action: "host", bossId, requiredParticipants: 2,
+    });
+
+    const initialHost = (await post(stub, "priority-host-one", { action: "myStatus" }))
+      .body.tickets as Array<Record<string, unknown>>;
+    expect(initialHost.find((ticket) => ticket.kind === "HOST")?.queuePosition).toBe(1);
+
+    await post(stub, "priority-participant-one", { action: "join", bossId });
+    const hostAfterJoin = (await post(stub, "priority-host-one", { action: "myStatus" }))
+      .body.tickets as Array<Record<string, unknown>>;
+    const firstRoom = hostAfterJoin.find((ticket) => ticket.kind === "HOST");
+    expect(firstRoom?.status).toBe("ASSIGNED");
+    expect(firstRoom?.queuePosition).toBe(1);
+
+    await post(stub, "priority-host-two", {
+      action: "host", bossId, requiredParticipants: 1,
+    });
+    const secondHostBeforeLeave = (await post(stub, "priority-host-two", { action: "myStatus" }))
+      .body.tickets as Array<Record<string, unknown>>;
+    expect(secondHostBeforeLeave.find((ticket) => ticket.kind === "HOST")?.queuePosition).toBe(2);
+
+    const participantStatus = (await post(stub, "priority-participant-one", { action: "myStatus" }))
+      .body.tickets as Array<Record<string, unknown>>;
+    const participantTicket = participantStatus.find((ticket) => ticket.kind === "TRAINER");
+    await post(stub, "priority-participant-one", {
+      action: "leave", ticketId: participantTicket?.ticketId,
+    });
+
+    const hostAfterLeave = (await post(stub, "priority-host-one", { action: "myStatus" }))
+      .body.tickets as Array<Record<string, unknown>>;
+    const roomAfterLeave = hostAfterLeave.find((ticket) => ticket.kind === "HOST");
+    expect(roomAfterLeave?.status).toBe("ASSIGNED");
+    expect(roomAfterLeave?.queuePosition).toBe(1);
+    expect(roomAfterLeave?.participants).toHaveLength(0);
+
+    const secondHostStillWaiting = (await post(stub, "priority-host-two", { action: "myStatus" }))
+      .body.tickets as Array<Record<string, unknown>>;
+    expect(secondHostStillWaiting.find((ticket) => ticket.kind === "HOST")?.queuePosition).toBe(2);
+
+    const replacementOne = await post(stub, "priority-replacement-one", { action: "join", bossId });
+    expect(replacementOne.body.status).toBe("ASSIGNED");
+    const replacementTwo = await post(stub, "priority-replacement-two", { action: "join", bossId });
+    expect(replacementTwo.body.status).toBe("ASSIGNED");
+
+    const completedFirstRoom = (await post(stub, "priority-host-one", { action: "myStatus" }))
+      .body.tickets as Array<Record<string, unknown>>;
+    const fullRoom = completedFirstRoom.find((ticket) => ticket.kind === "HOST");
+    expect(fullRoom?.participants).toHaveLength(2);
+    expect(fullRoom?.queuePosition).toBe(0);
+
+    const secondHostAfterFill = (await post(stub, "priority-host-two", { action: "myStatus" }))
+      .body.tickets as Array<Record<string, unknown>>;
+    expect(secondHostAfterFill.find((ticket) => ticket.kind === "HOST")?.queuePosition).toBe(1);
+    expect(secondHostAfterFill.find((ticket) => ticket.kind === "HOST")?.status).toBe("WAITING");
+  });
+
   it("al cancelar el anfitrión devuelve los participantes a prioridad sin perder su ticket", async () => {
     const joined = await post(stub, "cancel-participant", { action: "join", bossId: "rayquaza-cancel" });
     await post(stub, "cancel-host", {
