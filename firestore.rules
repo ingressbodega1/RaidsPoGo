@@ -38,6 +38,40 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /trainerCustomizations/{userId} {
+      function isOwner() {
+        return signedIn() && request.auth.uid == userId;
+      }
+
+      function validSettings() {
+        return request.resource.data.keys().hasOnly(['fontScale', 'updatedAt'])
+          && request.resource.data.keys().hasAll(['fontScale', 'updatedAt'])
+          && request.resource.data.fontScale is number
+          && request.resource.data.fontScale >= 0.8
+          && request.resource.data.fontScale <= 1.3
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      allow get: if isOwner();
+      allow list: if false;
+      allow create, update: if isOwner() && validSettings();
+      allow delete: if false;
+
+      match /pokemonImages/{bossId} {
+        function validImage() {
+          return request.resource.data.keys().hasOnly(['imageData', 'updatedAt'])
+            && request.resource.data.keys().hasAll(['imageData', 'updatedAt'])
+            && request.resource.data.imageData is string
+            && request.resource.data.imageData.size() <= 850000
+            && request.resource.data.updatedAt == request.time;
+        }
+
+        allow get, list: if isOwner();
+        allow create, update: if isOwner() && validImage();
+        allow delete: if isOwner();
+      }
+    }
+
     match /raidRooms/{roomId} {
       function hasCompleteTrainerProfile() {
         return signedIn()

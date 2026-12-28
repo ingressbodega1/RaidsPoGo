@@ -119,7 +119,7 @@ class QueueViewModel(
     }
 
     fun host(bossId: String, requiredParticipants: Int, weather: String, gymTeam: String) {
-        performAction("Tu solicitud para crear sala quedó registrada.") {
+        performAction(null) {
             repository.host(bossId, requiredParticipants, weather, gymTeam)
         }
     }
@@ -181,7 +181,7 @@ class QueueViewModel(
     }
 
     private fun performAction(
-        successMessage: String,
+        successMessage: String?,
         action: suspend () -> QueueActionResult
     ) {
         if (_uiState.value.isLoading) return
@@ -201,7 +201,8 @@ class QueueViewModel(
             } catch (error: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    errorMessage = error.message ?: "No fue posible completar la operación."
+                    errorMessage = if (isTechnicalNetworkError(error.message.orEmpty())) null
+                    else error.message ?: "No fue posible completar la operación."
                 )
             }
         }
@@ -220,7 +221,7 @@ class QueueViewModel(
             } catch (error: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isConnected = false,
-                    errorMessage = error.message ?: "No fue posible autenticar la conexión de colas."
+                    errorMessage = null
                 )
                 scheduleReconnect()
             }
@@ -251,7 +252,9 @@ class QueueViewModel(
                 }
                 is QueueSocketEvent.UserStatus -> applyUserStatus(event.status)
                 is QueueSocketEvent.Failure -> {
-                    _uiState.value = _uiState.value.copy(errorMessage = event.message)
+                    if (!isTechnicalNetworkError(event.message)) {
+                        _uiState.value = _uiState.value.copy(errorMessage = event.message)
+                    }
                 }
             }
         }
@@ -299,6 +302,21 @@ class QueueViewModel(
         profileListeners.clear()
     }
 
+    private fun isTechnicalNetworkError(message: String): Boolean {
+        val value = message.lowercase()
+        return listOf(
+            "unable to resolve host",
+            "no address associated with hostname",
+            "failed to connect",
+            "connection refused",
+            "connection reset",
+            "network is unreachable",
+            "sockettimeout",
+            "socket time out",
+            "unexpected end of stream"
+        ).any(value::contains)
+    }
+
     private fun scheduleReconnect() {
         if (disposed || !started || reconnectJob?.isActive == true) return
         reconnectJob = viewModelScope.launch {
@@ -312,7 +330,7 @@ class QueueViewModel(
             .onSuccess(::applyUserStatus)
             .onFailure { error ->
                 _uiState.value = _uiState.value.copy(
-                    errorMessage = error.message ?: "No fue posible actualizar tu estado en la cola."
+                    errorMessage = error.message?.takeUnless(::isTechnicalNetworkError)
                 )
             }
     }

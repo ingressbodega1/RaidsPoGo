@@ -57,12 +57,7 @@ class RaidCatalogViewModel(application: Application) : AndroidViewModel(applicat
                 val catalog = withContext(Dispatchers.IO) {
                     repository.downloadCatalog()
                 }
-                val message = if (catalog.dataChanged) {
-                    "Catálogo actualizado correctamente: ${catalog.bosses.size} jefes activos."
-                } else {
-                    "El catálogo ya estaba actualizado: ${catalog.bosses.size} jefes activos."
-                }
-                publish(catalog, offline = false, refreshMessage = message)
+                publish(catalog, offline = false)
             } catch (error: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,

@@ -127,11 +127,10 @@ private fun PantallaPrincipal(
         onDispose { queueViewModel.stop() }
     }
 
-    val secciones = listOf("Inicio", "Incursiones", "Colas", "Perfil")
+    val secciones = listOf("Inicio", "Incursiones", "Perfil")
     val iconos = listOf(
         Icons.Default.Home,
         Icons.Default.CalendarMonth,
-        Icons.Default.Groups,
         Icons.Default.Person
     )
 
@@ -185,11 +184,6 @@ private fun PantallaPrincipal(
                     initialShowCatalog = abrirCatalogoDirecto,
                     initialCategory = categoriaInicial,
                     initialBossId = jefeInicial
-                )
-                2 -> PantallaSeccion(
-                    titulo = "Colas de espera",
-                    descripcion = "Consulta tu posición como entrenador remoto o administra las solicitudes de tu sala.",
-                    detalle = "Las colas se actualizan en tiempo real desde las tarjetas de jefes."
                 )
                 else -> TrainerProfileScreen(correo, alCerrarSesion)
             }

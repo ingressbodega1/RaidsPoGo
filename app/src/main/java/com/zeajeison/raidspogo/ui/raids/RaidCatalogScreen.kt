@@ -2,6 +2,10 @@ package com.zeajeison.raidspogo.ui.raids
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -49,6 +53,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -59,6 +64,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -66,6 +73,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.zeajeison.raidspogo.data.profile.TrainerCustomizationRepository
 import com.zeajeison.raidspogo.data.raids.RaidBoss
 import com.zeajeison.raidspogo.R
 import java.text.Normalizer
@@ -89,6 +100,25 @@ fun RaidCatalogScreen(
     val queueState by queueViewModel.uiState.collectAsState()
     val listState = rememberLazyListState()
     val catalogUpdatedAt = state.updatedAt
+    val context = LocalContext.current
+    val customizationRepository = remember { TrainerCustomizationRepository() }
+    val scope = rememberCoroutineScope()
+    var customImages by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var fontScale by remember { mutableStateOf(1f) }
+
+    DisposableEffect(customizationRepository) {
+        val listeners = customizationRepository.listen(
+            onFontScaleChanged = { fontScale = it },
+            onImagesChanged = { customImages = it }
+        )
+        onDispose { listeners.forEach { it.remove() } }
+    }
+
+    fun updateFontScale(value: Float) {
+        val adjusted = (value.coerceIn(0.8f, 1.3f) * 20f).roundToInt() / 20f
+        fontScale = adjusted
+        scope.launch { runCatching { customizationRepository.saveFontScale(adjusted) } }
+    }
 
     LaunchedEffect(initialBossId, state.visibleBosses) {
         if (initialBossId != null) {
@@ -135,6 +165,25 @@ fun RaidCatalogScreen(
         }
 
         Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End
+        ) {
+            Text("Tamaño de letra", color = RaidMuted, style = MaterialTheme.typography.labelMedium)
+            TextButton(onClick = { updateFontScale(fontScale - 0.05f) }, enabled = fontScale > 0.8f) {
+                Text("A−")
+            }
+            Text(
+                "${(fontScale * 100).roundToInt()}%",
+                color = Color.White,
+                style = MaterialTheme.typography.labelMedium
+            )
+            TextButton(onClick = { updateFontScale(fontScale + 0.05f) }, enabled = fontScale < 1.3f) {
+                Text("A+")
+            }
+        }
+
+        Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -153,21 +202,6 @@ fun RaidCatalogScreen(
                 color = RaidMuted,
                 style = MaterialTheme.typography.bodySmall
             )
-        }
-
-        state.refreshMessage?.let {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = RaidSurface),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text(
-                    it,
-                    modifier = Modifier.padding(12.dp),
-                    color = RaidGreen,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium
-                )
-            }
         }
 
         queueState.errorMessage?.let {
@@ -229,7 +263,28 @@ fun RaidCatalogScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(state.visibleBosses, key = { it.id }) { boss ->
-                        RaidBossCard(boss, queueViewModel, queueState)
+                        RaidBossCard(
+                            boss = boss,
+                            queueViewModel = queueViewModel,
+                            queueState = queueState,
+                            fontScale = fontScale,
+                            customImageBase64 = customImages[boss.id],
+                            onImageSelected = { uri ->
+                                scope.launch {
+                                    runCatching {
+                                        val bytes = withContext(Dispatchers.IO) {
+                                            customizationRepository.compressImage(context, uri)
+                                        }
+                                        customizationRepository.savePokemonImage(boss.id, bytes)
+                                    }
+                                }
+                            },
+                            onRestoreImage = {
+                                scope.launch {
+                                    runCatching { customizationRepository.removePokemonImage(boss.id) }
+                                }
+                            }
+                        )
                     }
                 }
             }
@@ -238,7 +293,31 @@ fun RaidCatalogScreen(
 }
 
 @Composable
-private fun RaidBossCard(boss: RaidBoss, queueViewModel: QueueViewModel, queueState: QueueUiState) {
+private fun RaidBossCard(
+    boss: RaidBoss,
+    queueViewModel: QueueViewModel,
+    queueState: QueueUiState,
+    fontScale: Float,
+    customImageBase64: String?,
+    onImageSelected: (Uri) -> Unit,
+    onRestoreImage: () -> Unit
+) {
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) onImageSelected(uri)
+    }
+    val originalBitmap = remember(boss.id, boss.name, boss.isShadow, boss.isSuperMega) {
+        loadPokemonImage(context, boss)
+    }
+    val customBitmap = remember(customImageBase64) {
+        customImageBase64?.let {
+            runCatching {
+                val bytes = Base64.decode(it, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
+        }
+    }
+    val pokemonBitmap = customBitmap ?: originalBitmap
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = RaidSurface),
@@ -248,30 +327,21 @@ private fun RaidBossCard(boss: RaidBoss, queueViewModel: QueueViewModel, queueSt
             modifier = Modifier.padding(15.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            val context = LocalContext.current
-            val pokemonBitmap = remember(boss.id, boss.name, boss.isShadow, boss.isSuperMega) {
-                loadPokemonImage(context, boss)
-            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     pokemonNameSpanish(boss.name),
                     modifier = Modifier.weight(1f),
                     color = Color.White,
-                    fontSize = 20.sp,
+                    fontSize = (20f * fontScale).sp,
                     fontWeight = FontWeight.Bold
                 )
-                if (boss.shinyAvailable) {
-                    Text(
-                        "✨",
-                        fontSize = 20.sp
-                    )
-                }
+                if (boss.shinyAvailable) Text("✨", fontSize = (20f * fontScale).sp)
             }
             Text(
                 if (boss.isSuperMega) "Super Mega · Evento especial"
                 else categoryLabel(boss.category),
                 color = if (boss.isSuperMega) RaidGreen else RaidBlue,
-                fontSize = 15.sp,
+                fontSize = (15f * fontScale).sp,
                 fontWeight = FontWeight.Bold
             )
             val weather = weatherBoostsForTypes(boss.types)
@@ -293,16 +363,16 @@ private fun RaidBossCard(boss: RaidBoss, queueViewModel: QueueViewModel, queueSt
                     Text(
                         "Tipo: ${boss.types.joinToString(" / ") { pokemonTypeSpanish(it) }.ifBlank { "—" }}",
                         color = RaidMuted,
-                        fontSize = 14.sp
+                        fontSize = (14f * fontScale).sp
                     )
                     Text(
                         "Potenciado: ${weather.joinToString(" · ").ifBlank { "—" }}",
                         color = RaidGreen,
-                        fontSize = 14.sp,
+                        fontSize = (14f * fontScale).sp,
                         fontWeight = FontWeight.Medium
                     )
-                    Text("PC: $cp", color = RaidMuted, fontSize = 14.sp)
-                    Text("PC con clima: $boosted", color = RaidMuted, fontSize = 14.sp)
+                    Text("PC: $cp", color = RaidMuted, fontSize = (14f * fontScale).sp)
+                    Text("PC con clima: $boosted", color = RaidMuted, fontSize = (14f * fontScale).sp)
                 }
                 if (pokemonBitmap != null) {
                     Image(
@@ -319,25 +389,40 @@ private fun RaidBossCard(boss: RaidBoss, queueViewModel: QueueViewModel, queueSt
                 Text(
                     "🟣 Pokémon oscuro",
                     color = Color(0xFFE0A0A8),
-                    fontSize = 14.sp,
+                    fontSize = (14f * fontScale).sp,
                     fontWeight = FontWeight.Medium
                 )
             }
             boss.eventTitle?.let {
-                Text(it, color = Color.White, fontSize = 14.sp)
+                Text(it, color = Color.White, fontSize = (14f * fontScale).sp)
             }
             if (boss.eventStart != null) {
                 Text(
                     "Inicio del evento: ${boss.eventStart}",
                     color = RaidMuted,
-                    fontSize = 13.sp
+                    fontSize = (13f * fontScale).sp
                 )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { picker.launch("image/*") }) {
+                    Icon(Icons.Outlined.PhotoCamera, contentDescription = null)
+                    Text("Cambiar imagen")
+                }
+                if (customImageBase64 != null) {
+                    TextButton(onClick = onRestoreImage) {
+                        Icon(Icons.Outlined.Restore, contentDescription = null)
+                        Text("Original")
+                    }
+                }
             }
             QueueCardControls(boss, queueViewModel, queueState)
         }
     }
 }
-
 
 
 @Composable
