@@ -767,7 +767,7 @@ export class QueueCoordinator extends DurableObject<Env> {
         sessionId = crypto.randomUUID();
         this.ctx.storage.sql.exec(
           "INSERT INTO raid_sessions (id,boss_id,host_uid,host_ticket_id,requested_count,status,created_at,host_deadline) VALUES (?,?,?,?,?,'ACTIVE',?,0)",
-          sessionId, bossId, host.uid, host.id, host.requested_count, now,
+          sessionId, bossId, host.uid, host.id, host.requested_count, host.created_at,
         );
         this.ctx.storage.sql.exec(
           "UPDATE tickets SET status='ASSIGNED',session_id=?,updated_at=? WHERE id=?",
