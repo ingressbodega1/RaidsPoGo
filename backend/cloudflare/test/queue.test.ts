@@ -587,7 +587,7 @@ describe("Coordinador de colas Raids PoGo", () => {
       .body.tickets as Array<Record<string, unknown>>;
     const fullRoom = completedFirstRoom.find((ticket) => ticket.kind === "HOST");
     expect(fullRoom?.participants).toHaveLength(2);
-    expect(fullRoom?.queuePosition).toBe(0);
+    expect(fullRoom?.queuePosition).toBeNull();
 
     const secondHostAfterFill = (await post(stub, "priority-host-two", { action: "myStatus" }))
       .body.tickets as Array<Record<string, unknown>>;
