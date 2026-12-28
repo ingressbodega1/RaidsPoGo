@@ -3,6 +3,7 @@ package com.zeajeison.raidspogo.data.profile
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.tasks.await
 
 data class TrainerProfile(
@@ -37,6 +38,28 @@ class TrainerProfileRepository(
             }
         }
         return profiles
+    }
+
+
+    fun listenToProfile(
+        userId: String,
+        onProfileChanged: (TrainerProfile?) -> Unit
+    ): ListenerRegistration {
+        require(userId.isNotBlank()) { "El UID del entrenador no puede estar vacío." }
+        return firestore.collection("trainerProfiles")
+            .document(userId)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) return@addSnapshotListener
+                val profile = if (snapshot != null && snapshot.exists()) {
+                    TrainerProfile(
+                        nickname = snapshot.getString("nickname").orEmpty(),
+                        trainerCode = snapshot.getString("trainerCode").orEmpty()
+                    )
+                } else {
+                    null
+                }
+                onProfileChanged(profile)
+            }
     }
 
     suspend fun saveProfile(nickname: String, trainerCode: String) {
