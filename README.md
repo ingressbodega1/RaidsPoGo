@@ -34,3 +34,7 @@ Las funciones, variables, modelos y estados de negocio se nombran en español, p
 ## Recursos gráficos
 
 No se incluyen sprites ni ilustraciones oficiales de Pokémon. Antes de incorporar imágenes se debe verificar que exista autorización o una licencia que permita expresamente su uso y redistribución en la aplicación.
+
+## APK de validación de Pull Requests
+
+Las compilaciones de validación publican el APK Debug como artefacto descargable de GitHub Actions, con una retención de 14 días. Entra a la ejecución correspondiente, abre **Artifacts** y descarga el archivo `Raids-PoGo-debug-<número>`. Las APK Debug son exclusivamente para pruebas y no sustituyen la versión Release.

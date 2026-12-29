@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.zeajeison.raidspogo.data.raids.RaidBoss
 import com.zeajeison.raidspogo.data.raids.RaidCatalogRepository
+import com.zeajeison.raidspogo.data.raids.raidCategoryOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,12 +58,7 @@ class RaidCatalogViewModel(application: Application) : AndroidViewModel(applicat
                 val catalog = withContext(Dispatchers.IO) {
                     repository.downloadCatalog()
                 }
-                val message = if (catalog.dataChanged) {
-                    "Catálogo actualizado correctamente: ${catalog.bosses.size} jefes activos."
-                } else {
-                    "El catálogo ya estaba actualizado: ${catalog.bosses.size} jefes activos."
-                }
-                publish(catalog, offline = false, refreshMessage = message)
+                publish(catalog, offline = false)
             } catch (error: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
@@ -88,7 +84,10 @@ class RaidCatalogViewModel(application: Application) : AndroidViewModel(applicat
         val categories = listOf("Todas") + catalog.bosses
             .map { it.category }
             .distinct()
-            .sortedWith(compareBy<String> { it != "Super Mega" }.thenBy { it })
+            .sortedWith(
+                compareBy<String> { raidCategoryOrder(it) }
+                    .thenBy { it }
+            )
         _uiState.value = RaidCatalogUiState(
             bosses = catalog.bosses,
             categories = categories,

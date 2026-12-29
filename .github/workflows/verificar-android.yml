@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - integracion-colas-android
   pull_request:
     branches:
       - main
@@ -57,13 +58,13 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: debug-${{ github.run_number }}
-          name: Raids PoGo Debug #${{ github.run_number }}
+          tag_name: colas-${{ github.run_number }}
+          name: Raids PoGo - Prueba de colas #${{ github.run_number }}
           target_commitish: ${{ github.sha }}
           prerelease: true
           make_latest: false
           generate_release_notes: false
           body: |
-            APK Debug de pruebas generado automáticamente.
-            No es una versión Release para distribución.
+            APK Debug de pruebas generada desde la rama integracion-colas-android.
+            Incluye la integración de colas en tiempo real. No es una versión Release para distribución.
           files: Raids-PoGo-debug.apk
