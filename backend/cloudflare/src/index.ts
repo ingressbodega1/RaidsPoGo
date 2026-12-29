@@ -3,6 +3,8 @@ import { DurableObject } from "cloudflare:workers";
 interface Env {
   QUEUE_COORDINATOR: DurableObjectNamespace<QueueCoordinator>;
   FIREBASE_PROJECT_ID: string;
+  FIREBASE_CLIENT_EMAIL?: string;
+  FIREBASE_PRIVATE_KEY?: string;
 }
 
 interface FirebaseJwk extends JsonWebKey {
@@ -67,7 +69,64 @@ const PARTICIPANT_NON_ENTRY_REASONS = [
 ] as const;
 
 let cachedKeys: { expiresAt: number; keys: FirebaseJwk[] } | null = null;
+let cachedFcmAccessToken: { token: string; expiresAt: number } | null = null;
 const trainerProfileCache = new Map<string, number>();
+
+function base64UrlEncode(value: string): string {
+  return btoa(value).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+}
+
+async function firebaseMessagingAccessToken(env: Env): Promise<string | null> {
+  if (!env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY) return null;
+  const now = Math.floor(Date.now() / 1000);
+  if (cachedFcmAccessToken && cachedFcmAccessToken.expiresAt > now + 60) {
+    return cachedFcmAccessToken.token;
+  }
+  const pem = env.FIREBASE_PRIVATE_KEY.replace(/\\\\n/g, "\\n").replace(/\\r/g, "");
+  const encoded = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g, "");
+  const keyBytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    keyBytes.buffer as ArrayBuffer,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const header = base64UrlEncode(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const claims = base64UrlEncode(JSON.stringify({
+    iss: env.FIREBASE_CLIENT_EMAIL,
+    scope: "https://www.googleapis.com/auth/firebase.messaging",
+    aud: "https://oauth2.googleapis.com/token",
+    iat: now,
+    exp: now + 3600,
+  }));
+  const unsigned = header + "." + claims;
+  const signature = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    key,
+    new TextEncoder().encode(unsigned),
+  );
+  const signatureBytes = new Uint8Array(signature);
+  let binary = "";
+  for (const byte of signatureBytes) binary += String.fromCharCode(byte);
+  const assertion = unsigned + "." + btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  const response = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion,
+    }),
+  });
+  if (!response.ok) throw new Error("Firebase OAuth rechazó la credencial de notificaciones.");
+  const result = await response.json() as { access_token?: string; expires_in?: number };
+  if (!result.access_token) throw new Error("Firebase no devolvió un token para notificaciones.");
+  cachedFcmAccessToken = {
+    token: result.access_token,
+    expiresAt: now + Math.max(60, result.expires_in ?? 3600),
+  };
+  return result.access_token;
+}
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -269,11 +328,14 @@ export default {
 };
 
 export class QueueCoordinator extends DurableObject<Env> {
+  private readonly env: Env;
   private readonly pendingStatusUids = new Set<string>();
   private readonly pendingBossIds = new Set<string>();
+  private readonly pendingPushNotifications: Array<{ hostUid: string; bossId: string; sessionId: string }> = [];
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.env = env;
     this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS tickets (
         id TEXT PRIMARY KEY,
@@ -315,6 +377,13 @@ export class QueueCoordinator extends DurableObject<Env> {
         status TEXT NOT NULL,
         PRIMARY KEY(session_id, uid)
       );
+      CREATE TABLE IF NOT EXISTS push_tokens (
+        uid TEXT NOT NULL,
+        token TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY(uid, token)
+      );
+      CREATE INDEX IF NOT EXISTS idx_push_tokens_uid ON push_tokens(uid, updated_at);
       CREATE INDEX IF NOT EXISTS idx_members_deadline
         ON session_members(status, confirm_deadline);
       CREATE INDEX IF NOT EXISTS idx_members_ticket
@@ -428,6 +497,7 @@ export class QueueCoordinator extends DurableObject<Env> {
       return json({ error: "Ruta no encontrada." }, 404);
     }
     const expiredAtRequest = await this.processDueEvents(Date.now());
+    await this.dispatchPendingPushNotifications();
     if (url.pathname.endsWith("/ws")) {
       if (expiredAtRequest) {
         await this.scheduleNextAlarm();
@@ -477,6 +547,12 @@ export class QueueCoordinator extends DurableObject<Env> {
           }
           result = this.host(uid, body.bossId, Number(body.requiredParticipants), weather, gymTeam);
           countsChanged = true;
+          break;
+        case "registerPushToken":
+          if (typeof body.token !== "string" || body.token.trim().length < 20 || body.token.length > 4096) {
+            return json({ error: "Token de notificaciones inválido." }, 400);
+          }
+          result = this.registerPushToken(uid, body.token.trim());
           break;
         case "myStatus":
           result = this.myStatus(uid);
@@ -533,6 +609,7 @@ export class QueueCoordinator extends DurableObject<Env> {
           countsChanged || (body.action === "completeRaid" && !duplicate),
         );
       }
+      await this.dispatchPendingPushNotifications();
       return json(result);
     } catch (error) {
       if (expiredAtRequest) {
@@ -542,6 +619,70 @@ export class QueueCoordinator extends DurableObject<Env> {
       const message = error instanceof Error ? error.message : "No fue posible procesar la solicitud.";
       const status = message.includes("límite") ? 429 : 409;
       return json({ error: message }, status);
+    }
+  }
+
+  private registerPushToken(uid: string, token: string): unknown {
+    const now = Date.now();
+    this.ctx.storage.sql.exec(
+      "INSERT INTO push_tokens(uid,token,updated_at) VALUES(?,?,?) ON CONFLICT(uid,token) DO UPDATE SET updated_at=excluded.updated_at",
+      uid, token, now,
+    );
+    this.ctx.storage.sql.exec(
+      "DELETE FROM push_tokens WHERE uid=? AND token NOT IN (SELECT token FROM push_tokens WHERE uid=? ORDER BY updated_at DESC LIMIT 5)",
+      uid, uid,
+    );
+    return { registered: true };
+  }
+
+  private async dispatchPendingPushNotifications(): Promise<void> {
+    if (this.pendingPushNotifications.length === 0) return;
+    const notifications = this.pendingPushNotifications.splice(0);
+    if (!this.env.FIREBASE_CLIENT_EMAIL || !this.env.FIREBASE_PRIVATE_KEY) return;
+    try {
+      const accessToken = await firebaseMessagingAccessToken(this.env);
+      if (!accessToken) return;
+      for (const notification of notifications) {
+        const devices = this.ctx.storage.sql.exec<{ token: string }>(
+          "SELECT token FROM push_tokens WHERE uid=? ORDER BY updated_at DESC LIMIT 5",
+          notification.hostUid,
+        ).toArray();
+        for (const device of devices) {
+          const response = await fetch(
+            "https://fcm.googleapis.com/v1/projects/" + encodeURIComponent(this.env.FIREBASE_PROJECT_ID) + "/messages:send",
+            {
+              method: "POST",
+              headers: {
+                authorization: "Bearer " + accessToken,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({
+                message: {
+                  token: device.token,
+                  notification: {
+                    title: "Nuevo participante en tu sala",
+                    body: "Un entrenador se ha unido a tu sala. Revisa la lista de participantes.",
+                  },
+                  data: {
+                    type: "participant_joined",
+                    sessionId: notification.sessionId,
+                    bossId: notification.bossId,
+                  },
+                  android: { priority: "high" },
+                },
+              }),
+            },
+          );
+          if (response.status === 404 || response.status === 410) {
+            this.ctx.storage.sql.exec(
+              "DELETE FROM push_tokens WHERE uid=? AND token=?",
+              notification.hostUid, device.token,
+            );
+          }
+        }
+      }
+    } catch {
+      // Un fallo de FCM nunca debe bloquear la asignación de participantes ni las colas.
     }
   }
 
@@ -792,6 +933,7 @@ export class QueueCoordinator extends DurableObject<Env> {
           "INSERT INTO session_members (session_id,ticket_id,uid,confirm_deadline,status) VALUES (?,?,?,?, 'PENDING')",
           sessionId, participant.id, participant.uid, now + TRAINER_CONFIRM_MS,
         );
+        this.pendingPushNotifications.push({ hostUid: host.uid, bossId, sessionId });
       }
       this.markBoss(bossId);
     }
@@ -1243,6 +1385,7 @@ export class QueueCoordinator extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     const changed = await this.processDueEvents(Date.now(), true);
+    await this.dispatchPendingPushNotifications();
     await this.scheduleNextAlarm();
     this.broadcastSnapshot(changed, changed);
   }
