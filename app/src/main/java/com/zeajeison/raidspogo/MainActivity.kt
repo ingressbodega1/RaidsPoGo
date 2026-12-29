@@ -1,6 +1,11 @@
 package com.zeajeison.raidspogo
 
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
@@ -8,10 +13,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import com.zeajeison.raidspogo.data.raids.RaidBoss
+import com.zeajeison.raidspogo.data.raids.QueueRepository
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.tasks.await
 import com.zeajeison.raidspogo.data.raids.QueueTopRaid
 import com.zeajeison.raidspogo.ui.raids.QueueViewModel
 import com.zeajeison.raidspogo.ui.raids.RaidCatalogViewModel
@@ -70,6 +79,11 @@ private val TextoSecundario = Color(0xFFADB8CA)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+        }
         setContent {
             TemaRaidsPoGo {
                 AplicacionRaidsPoGo()
@@ -96,6 +110,15 @@ private fun TemaRaidsPoGo(contenido: @Composable () -> Unit) {
 private fun AplicacionRaidsPoGo() {
     val authViewModel: AuthViewModel = viewModel()
     val usuario by authViewModel.user.collectAsState()
+
+    LaunchedEffect(usuario?.uid) {
+        if (usuario != null) {
+            runCatching {
+                val token = FirebaseMessaging.getInstance().token.await()
+                QueueRepository().registerPushToken(token)
+            }
+        }
+    }
 
     if (usuario == null) {
         AuthScreen(authViewModel)
@@ -315,7 +338,7 @@ private fun PantallaInicioRaids(
             fontWeight = FontWeight.SemiBold
         )
         FilaInformativa("1", "Selecciona un jefe de incursión.")
-        FilaInformativa("2", "Únete a una cola o crea una sala.")
+        FilaInformativa("2", "Únete a una sala o crea una.")
         FilaInformativa("3", "Confirma tu participación y evalúa la experiencia.")
         Spacer(modifier = Modifier.weight(1f))
         Text(
