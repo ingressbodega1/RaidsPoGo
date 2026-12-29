@@ -111,6 +111,9 @@ class QueueRepository(
             ?: throw IllegalStateException("Firebase no pudo generar el token de sesión.")
     }
 
+    suspend fun registerPushToken(token: String): QueueActionResult =
+        post("registerPushToken", mapOf("token" to token))
+
     suspend fun join(bossId: String): QueueActionResult =
         post("join", mapOf("bossId" to bossId))
 
