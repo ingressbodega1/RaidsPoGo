@@ -319,7 +319,7 @@ private fun PantallaInicioRaids(
         FilaInformativa("3", "Confirma tu participación y evalúa la experiencia.")
         Spacer(modifier = Modifier.weight(1f))
         Text(
-            text = "Versión 1.0.0 · Autenticación Firebase",
+            text = "Versión 1.0.0",
             color = TextoSecundario,
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.align(Alignment.CenterHorizontally)
