@@ -1,6 +1,8 @@
 package com.zeajeison.raidspogo
 
 import android.os.Bundle
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -79,6 +81,11 @@ private val TextoSecundario = Color(0xFFADB8CA)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel("raid_room_activity", "Actividad de salas", NotificationManager.IMPORTANCE_HIGH)
+            )
+        }
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
