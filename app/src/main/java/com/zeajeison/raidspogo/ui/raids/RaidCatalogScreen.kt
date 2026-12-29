@@ -99,7 +99,6 @@ fun RaidCatalogScreen(
     val state by catalogViewModel.uiState.collectAsState()
     val queueState by queueViewModel.uiState.collectAsState()
     val listState = rememberLazyListState()
-    val catalogUpdatedAt = state.updatedAt
     val context = LocalContext.current
     val customizationRepository = remember { TrainerCustomizationRepository() }
     val scope = rememberCoroutineScope()
@@ -213,13 +212,6 @@ fun RaidCatalogScreen(
             Card(colors = CardDefaults.cardColors(containerColor = RaidSurface), shape = RoundedCornerShape(12.dp)) {
                 Text(it, modifier = Modifier.padding(12.dp), color = RaidGreen, style = MaterialTheme.typography.bodySmall)
             }
-        }
-        if (catalogUpdatedAt != null) {
-            Text(
-                "Fuente: Leak Duck · Datos publicados: ${formatUpdatedAt(catalogUpdatedAt)}",
-                color = RaidMuted,
-                style = MaterialTheme.typography.labelSmall
-            )
         }
 
         state.errorMessage?.let {
