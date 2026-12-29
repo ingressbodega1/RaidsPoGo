@@ -115,3 +115,23 @@ El workflow continúa siendo manual. Los siguientes despliegues se harán solo c
 ## Importante
 
 No introducir credenciales de Cloudflare, claves privadas ni secretos de Firebase en el repositorio. Los secretos de despliegue deben configurarse en el panel de Cloudflare o en los secretos de GitHub Actions.
+
+
+## Notificaciones push al anfitrión
+
+Cuando `matchBoss` asigna un participante a una sala, el coordinador encola un aviso individual al anfitrión. Cada participante asignado genera su propio mensaje; el aviso no espera a que la sala esté completa ni a la confirmación de amistad.
+
+- Android registra el token FCM del dispositivo usando el Firebase ID token del usuario.
+- El Durable Object conserva hasta cinco tokens por UID en SQLite.
+- El Worker envía cada aviso mediante Firebase Cloud Messaging HTTP v1.
+- El texto enviado es «Nuevo participante en tu sala» y «Un entrenador se ha unido a tu sala. Revisa la lista de participantes».
+- Si FCM falla, la operación de cola continúa; una falla de notificaciones nunca revierte la asignación.
+
+### Configuración obligatoria de credenciales
+
+El Worker necesita una cuenta de servicio del mismo proyecto Firebase `raids-pogo` con permiso para enviar mensajes de Firebase Cloud Messaging. En Cloudflare, abre el Worker `raidspogo-queue`, entra a **Settings → Variables and Secrets** y crea estos dos valores como **Secrets** (no como variables públicas):
+
+- `FIREBASE_CLIENT_EMAIL`: campo `client_email` del JSON de la cuenta de servicio.
+- `FIREBASE_PRIVATE_KEY`: campo `private_key) del mismo JSON, conservando los saltos de línea o usando los caracteres `\\n`.
+
+No subas el JSON de la cuenta de servicio al repositorio ni lo compartas en el chat. Habilita Firebase Cloud Messaging API en el proyecto de Google Cloud asociado. Después de guardar los secretos será necesario desplegar el Worker actualizado para activar el envío. La app debe estar instalada con permiso de notificaciones concedido.
