@@ -314,7 +314,9 @@ class QueueViewModel(
             "network is unreachable",
             "sockettimeout",
             "socket time out",
-            "unexpected end of stream"
+            "unexpected end of stream",
+            "software caused connection abort",
+            "connection abort"
         ).any(value::contains)
     }
 
