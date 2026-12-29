@@ -30,6 +30,16 @@ data class RaidCatalog(
     val source: String = "Leak Duck"
 )
 
+/** Orden descendente de dificultad/nivel de las incursiones. */
+internal fun raidCategoryOrder(category: String): Int = when (category.trim().lowercase()) {
+    "super mega" -> 0
+    "5-star raids" -> 1
+    "mega raids" -> 2
+    "3-star raids" -> 3
+    "1-star raids" -> 4
+    else -> 5
+}
+
 class RaidCatalogRepository(context: Context) {
     private val preferences = context.applicationContext
         .getSharedPreferences("raid_catalog_cache", Context.MODE_PRIVATE)
@@ -164,8 +174,7 @@ class RaidCatalogRepository(context: Context) {
         val unique = (bosses + eventBosses).distinctBy { it.id }
         return RaidCatalog(
             bosses = unique.sortedWith(
-                compareBy<RaidBoss> { it.isSuperMega.not() }
-                    .thenBy { it.category }
+                compareBy<RaidBoss> { raidCategoryOrder(it.category) }
                     .thenBy { it.name.lowercase() }
             ),
             updatedAt = updatedAt,
