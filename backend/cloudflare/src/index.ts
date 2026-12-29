@@ -328,14 +328,14 @@ export default {
 };
 
 export class QueueCoordinator extends DurableObject<Env> {
-  private readonly env: Env;
+  private readonly pushEnv: Env;
   private readonly pendingStatusUids = new Set<string>();
   private readonly pendingBossIds = new Set<string>();
   private readonly pendingPushNotifications: Array<{ hostUid: string; bossId: string; sessionId: string }> = [];
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    this.env = env;
+    this.pushEnv = env;
     this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS tickets (
         id TEXT PRIMARY KEY,
@@ -638,9 +638,9 @@ export class QueueCoordinator extends DurableObject<Env> {
   private async dispatchPendingPushNotifications(): Promise<void> {
     if (this.pendingPushNotifications.length === 0) return;
     const notifications = this.pendingPushNotifications.splice(0);
-    if (!this.env.FIREBASE_CLIENT_EMAIL || !this.env.FIREBASE_PRIVATE_KEY) return;
+    if (!this.pushEnv.FIREBASE_CLIENT_EMAIL || !this.pushEnv.FIREBASE_PRIVATE_KEY) return;
     try {
-      const accessToken = await firebaseMessagingAccessToken(this.env);
+      const accessToken = await firebaseMessagingAccessToken(this.pushEnv);
       if (!accessToken) return;
       for (const notification of notifications) {
         const devices = this.ctx.storage.sql.exec<{ token: string }>(
@@ -649,7 +649,7 @@ export class QueueCoordinator extends DurableObject<Env> {
         ).toArray();
         for (const device of devices) {
           const response = await fetch(
-            "https://fcm.googleapis.com/v1/projects/" + encodeURIComponent(this.env.FIREBASE_PROJECT_ID) + "/messages:send",
+            "https://fcm.googleapis.com/v1/projects/" + encodeURIComponent(this.pushEnv.FIREBASE_PROJECT_ID) + "/messages:send",
             {
               method: "POST",
               headers: {
