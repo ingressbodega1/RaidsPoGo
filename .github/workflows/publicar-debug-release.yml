@@ -55,7 +55,7 @@ jobs:
       - name: Publicar Release de prueba
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: debug-${{ github.run_number }}
+          tag_name: debug-${{ github.run_number }}-${{ github.sha }}
           name: Raids PoGo Debug #${{ github.run_number }}
           body: |
             APK Debug generada automáticamente desde la rama integracion-colas-android.
