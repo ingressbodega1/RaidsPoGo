@@ -83,7 +83,10 @@ class RaidCatalogViewModel(application: Application) : AndroidViewModel(applicat
         val categories = listOf("Todas") + catalog.bosses
             .map { it.category }
             .distinct()
-            .sortedWith(compareBy<String> { it != "Super Mega" }.thenBy { it })
+            .sortedWith(
+                compareBy<String> { raidCategoryOrder(it) }
+                    .thenBy { it }
+            )
         _uiState.value = RaidCatalogUiState(
             bosses = catalog.bosses,
             categories = categories,
