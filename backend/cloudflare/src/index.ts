@@ -73,7 +73,7 @@ let cachedFcmAccessToken: { token: string; expiresAt: number } | null = null;
 const trainerProfileCache = new Map<string, number>();
 
 function base64UrlEncode(value: string): string {
-  return btoa(value).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return btoa(value).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
 async function firebaseMessagingAccessToken(env: Env): Promise<string | null> {
@@ -82,8 +82,8 @@ async function firebaseMessagingAccessToken(env: Env): Promise<string | null> {
   if (cachedFcmAccessToken && cachedFcmAccessToken.expiresAt > now + 60) {
     return cachedFcmAccessToken.token;
   }
-  const pem = env.FIREBASE_PRIVATE_KEY.replace(/\\\\n/g, "\\n").replace(/\\r/g, "");
-  const encoded = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g, "");
+  const pem = env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, "\n").replace(/\r/g, "");
+  const encoded = pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, "");
   const keyBytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
   const key = await crypto.subtle.importKey(
     "pkcs8",
@@ -109,7 +109,7 @@ async function firebaseMessagingAccessToken(env: Env): Promise<string | null> {
   const signatureBytes = new Uint8Array(signature);
   let binary = "";
   for (const byte of signatureBytes) binary += String.fromCharCode(byte);
-  const assertion = unsigned + "." + btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  const assertion = unsigned + "." + btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
   const response = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
