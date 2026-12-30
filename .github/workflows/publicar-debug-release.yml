@@ -1,16 +1,6 @@
 name: Publicar APK Debug en Release de prueba
 
 on:
-  push:
-    branches:
-      - integracion-colas-android
-    paths:
-      - "app/**"
-      - "gradle/**"
-      - "build.gradle.kts"
-      - "settings.gradle.kts"
-      - "gradle.properties"
-      - ".github/workflows/publicar-debug-release.yml"
   workflow_dispatch:
 
 permissions:
