@@ -656,11 +656,15 @@ export class QueueCoordinator extends DurableObject<Env> {
     ).toArray();
     if (notifications.length === 0) return;
 
-    let accessToken: string;
+    let accessToken: string | null;
     try {
       accessToken = await firebaseMessagingAccessToken(this.pushEnv);
     } catch (error) {
       console.error("No se pudo obtener el token OAuth de Firebase Messaging:", error);
+      return;
+    }
+    if (!accessToken) {
+      console.error("Firebase no entregó un token OAuth; revisa FIREBASE_CLIENT_EMAIL y FIREBASE_PRIVATE_KEY.");
       return;
     }
 
