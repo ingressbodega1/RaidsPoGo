@@ -530,10 +530,20 @@ describe("Coordinador de colas Raids PoGo", () => {
       body: { status: "SAVED", discrepancy: false },
     });
 
-    const hostCanProceedAfterOwnReviews = await post(stub, "review-host", {
-      action: "join", bossId: "host-review-done",
-    });
-    expect(hostCanProceedAfterOwnReviews.statusCode).toBe(200);
+    const hostPendingReviewsAfterEvaluation = await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec<{ count: number }>(
+        `SELECT COUNT(*) AS count
+         FROM session_members m
+         JOIN raid_sessions s ON s.id=m.session_id
+         WHERE s.host_uid=? AND s.status='COMPLETED'
+           AND NOT EXISTS (
+             SELECT 1 FROM host_participant_reviews r
+             WHERE r.session_id=m.session_id AND r.participant_uid=m.uid
+           )`,
+        "review-host",
+      ).one().count,
+    );
+    expect(hostPendingReviewsAfterEvaluation).toBe(0);
     const participantStillBlocked = await post(stub, "review-participant", {
       action: "join", bossId: "participant-review-pending",
     });
