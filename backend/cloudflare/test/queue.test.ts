@@ -428,6 +428,42 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(participants[0]?.uid).toBe("priority-trainer");
   });
 
+  it("finaliza automáticamente la incursión cinco minutos después de enviar la invitación", async () => {
+    const joined = await post(stub, "auto-participant", { action: "join", bossId: "auto-finish-boss" });
+    await post(stub, "auto-host", { action: "host", bossId: "auto-finish-boss", requiredParticipants: 1 });
+    await post(stub, "auto-participant", {
+      action: "confirmFriendRequest", ticketId: String(joined.body.ticketId),
+    });
+    const hostStatus = await post(stub, "auto-host", { action: "myStatus" });
+    const hostTicket = (hostStatus.body.tickets as Array<Record<string, unknown>>)
+      .find((ticket) => ticket.kind === "HOST");
+    const sessionId = String(hostTicket?.sessionId);
+    const closed = await post(stub, "auto-host", { action: "invitationSent", sessionId });
+    expect(closed.body.status).toBe("CLOSED");
+
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE raid_sessions SET closed_at=? WHERE id=?",
+        Date.now() - 5 * 60_000 - 1,
+        sessionId,
+      );
+    });
+    expect(await runDurableObjectAlarm(stub)).toBe(true);
+
+    const hostAfter = await post(stub, "auto-host", { action: "myStatus" });
+    const participantAfter = await post(stub, "auto-participant", { action: "myStatus" });
+    expect((hostAfter.body.tickets as Array<Record<string, unknown>>)[0]?.sessionStatus).toBe("COMPLETED");
+    expect((participantAfter.body.tickets as Array<Record<string, unknown>>)[0]?.sessionStatus).toBe("COMPLETED");
+
+    const hostBlocked = await post(stub, "auto-host", { action: "join", bossId: "other-auto-boss" });
+    const participantBlocked = await post(stub, "auto-participant", {
+      action: "host", bossId: "other-auto-boss", requiredParticipants: 1,
+    });
+    expect(hostBlocked.statusCode).toBe(409);
+    expect(participantBlocked.statusCode).toBe(409);
+    expect(String(hostBlocked.body.error)).toContain("evaluaciones pendientes");
+  });
+
   it("registra evaluaciones separadas, discrepancias y cuenta una incursión completada", async () => {
     await post(stub, "review-participant", { action: "join", bossId: "mewtwo" });
     await post(stub, "review-host", {
@@ -473,6 +509,15 @@ describe("Coordinador de colas Raids PoGo", () => {
       { uid: "review-participant", status: "COMPLETED" },
     ]);
 
+    const hostBlockedBeforeReview = await post(stub, "review-host", {
+      action: "join", bossId: "blocked-before-review",
+    });
+    const participantBlockedBeforeReview = await post(stub, "review-participant", {
+      action: "host", bossId: "blocked-before-review", requiredParticipants: 1,
+    });
+    expect(hostBlockedBeforeReview.statusCode).toBe(409);
+    expect(participantBlockedBeforeReview.statusCode).toBe(409);
+
     const hostEvaluation = await post(stub, "review-host", {
       action: "evaluateParticipant",
       sessionId,
@@ -484,6 +529,15 @@ describe("Coordinador de colas Raids PoGo", () => {
       statusCode: 200,
       body: { status: "SAVED", discrepancy: false },
     });
+
+    const hostCanProceedAfterOwnReviews = await post(stub, "review-host", {
+      action: "join", bossId: "host-review-done",
+    });
+    expect(hostCanProceedAfterOwnReviews.statusCode).toBe(200);
+    const participantStillBlocked = await post(stub, "review-participant", {
+      action: "join", bossId: "participant-review-pending",
+    });
+    expect(participantStillBlocked.statusCode).toBe(409);
 
     const participantEvaluation = await post(stub, "review-participant", {
       action: "evaluateHost",

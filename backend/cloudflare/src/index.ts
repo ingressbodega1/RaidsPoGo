@@ -51,6 +51,7 @@ const MAX_ACTIVE_TICKETS_PER_USER = 20;
 const MAX_WEBSOCKETS_PER_USER = 2;
 const TRAINER_CONFIRM_MS = 120_000;
 const HOST_DEADLINE_MS = 180_000;
+const RAID_AUTO_COMPLETE_MS = 5 * 60_000;
 const HOST_QUEUE_MAX_MS = 45 * 60_000;
 const MAX_DAILY_NEW_TICKETS = 10_000;
 const MAX_DAILY_TRACKED_MUTATIONS = 19_000;
@@ -881,7 +882,34 @@ export class QueueCoordinator extends DurableObject<Env> {
     };
   }
 
+  private requireNoPendingEvaluations(uid: string): void {
+    const pendingHostReview = this.ctx.storage.sql.exec<{ pending: number }>(
+      `SELECT 1 AS pending FROM raid_sessions s
+       WHERE s.host_uid=? AND s.status='COMPLETED'
+         AND EXISTS (
+           SELECT 1 FROM session_members m
+           LEFT JOIN host_participant_reviews r
+             ON r.session_id=m.session_id AND r.participant_uid=m.uid
+           WHERE m.session_id=s.id AND r.session_id IS NULL
+         ) LIMIT 1`,
+      uid,
+    ).toArray()[0];
+    const pendingParticipantReview = this.ctx.storage.sql.exec<{ pending: number }>(
+      `SELECT 1 AS pending FROM session_members m
+       JOIN raid_sessions s ON s.id=m.session_id
+       LEFT JOIN participant_host_reviews r
+         ON r.session_id=m.session_id AND r.participant_uid=m.uid
+       WHERE m.uid=? AND s.status='COMPLETED' AND r.session_id IS NULL
+       LIMIT 1`,
+      uid,
+    ).toArray()[0];
+    if (pendingHostReview || pendingParticipantReview) {
+      throw new Error("Tienes evaluaciones pendientes de una incursión anterior. Complétalas antes de unirte o crear otra sala.");
+    }
+  }
+
   private join(uid: string, bossId: string): unknown {
+    this.requireNoPendingEvaluations(uid);
     const existing = this.ctx.storage.sql.exec<TicketRow>(
       "SELECT * FROM tickets WHERE uid = ? AND boss_id = ? AND kind = 'TRAINER' AND status IN ('WAITING','PRIORITY','ASSIGNED','CLOSED') LIMIT 1",
       uid, bossId,
@@ -916,6 +944,7 @@ export class QueueCoordinator extends DurableObject<Env> {
   }
 
   private host(uid: string, bossId: string, requestedCount: number, weather: string, gymTeam: string): unknown {
+    this.requireNoPendingEvaluations(uid);
     const existing = this.ctx.storage.sql.exec<TicketRow>(
       "SELECT * FROM tickets WHERE uid = ? AND boss_id = ? AND kind = 'HOST' AND status IN ('WAITING','ASSIGNED') LIMIT 1",
       uid, bossId,
@@ -1457,6 +1486,34 @@ export class QueueCoordinator extends DurableObject<Env> {
         this.matchBoss(session.boss_id, now);
       }
 
+      const completedRaids = this.ctx.storage.sql.exec<SessionRow>(
+        "SELECT * FROM raid_sessions WHERE status='CLOSED' AND closed_at IS NOT NULL AND closed_at+?<=?",
+        RAID_AUTO_COMPLETE_MS, now,
+      ).toArray();
+      if (completedRaids.length > 0) changed = true;
+      for (const session of completedRaids) {
+        this.ctx.storage.sql.exec(
+          "UPDATE raid_sessions SET status='COMPLETED',completed_at=? WHERE id=? AND status='CLOSED'",
+          now, session.id,
+        );
+        this.ctx.storage.sql.exec(
+          "UPDATE tickets SET status='COMPLETED',updated_at=? WHERE id=? AND status='CLOSED'",
+          now, session.host_ticket_id,
+        );
+        this.markStatus(session.host_uid);
+        const members = this.ctx.storage.sql.exec<{ ticket_id: string; uid: string }>(
+          "SELECT ticket_id,uid FROM session_members WHERE session_id=? AND status='CLOSED'",
+          session.id,
+        ).toArray();
+        for (const member of members) {
+          this.ctx.storage.sql.exec(
+            "UPDATE tickets SET status='COMPLETED',updated_at=? WHERE id=? AND status='CLOSED'",
+            now, member.ticket_id,
+          );
+          this.markStatus(member.uid);
+        }
+      }
+
     });
     return changed;
   }
@@ -1619,8 +1676,8 @@ export class QueueCoordinator extends DurableObject<Env> {
 
   private async scheduleNextAlarm(): Promise<void> {
     const row = this.ctx.storage.sql.exec<{ next_at: number | null }>(
-      "SELECT MIN(value) AS next_at FROM (SELECT MIN(confirm_deadline) AS value FROM session_members WHERE status='PENDING' UNION ALL SELECT MIN(host_deadline) AS value FROM raid_sessions WHERE status='ACTIVE' AND host_deadline>0 UNION ALL SELECT MIN(created_at+?) AS value FROM tickets WHERE kind='HOST' AND status='WAITING' UNION ALL SELECT MIN(created_at+?) AS value FROM raid_sessions WHERE status='ACTIVE')",
-      HOST_QUEUE_MAX_MS, HOST_QUEUE_MAX_MS,
+      "SELECT MIN(value) AS next_at FROM (SELECT MIN(confirm_deadline) AS value FROM session_members WHERE status='PENDING' UNION ALL SELECT MIN(host_deadline) AS value FROM raid_sessions WHERE status='ACTIVE' AND host_deadline>0 UNION ALL SELECT MIN(created_at+?) AS value FROM tickets WHERE kind='HOST' AND status='WAITING' UNION ALL SELECT MIN(created_at+?) AS value FROM raid_sessions WHERE status='ACTIVE' UNION ALL SELECT MIN(closed_at+?) AS value FROM raid_sessions WHERE status='CLOSED' AND closed_at IS NOT NULL)",
+      HOST_QUEUE_MAX_MS, HOST_QUEUE_MAX_MS, RAID_AUTO_COMPLETE_MS,
     ).one();
     const nextAt = row.next_at;
     const current = await this.ctx.storage.getAlarm();
