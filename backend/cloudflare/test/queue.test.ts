@@ -835,4 +835,97 @@ describe("Coordinador de colas Raids PoGo", () => {
     expect(fullRoom?.hostDeadline).toBeGreaterThan(Date.now() + 179_000);
   });
 
+
+  it("notifica al anfitrión cuando un participante confirma que envió la solicitud de amistad", async () => {
+    await post(stub, "friend-host", {
+      action: "host", bossId: "friend-notice-boss", requiredParticipants: 1,
+    });
+    const joined = await post(stub, "friend-participant", {
+      action: "join", bossId: "friend-notice-boss",
+    });
+    expect(joined.statusCode).toBe(200);
+
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec("DELETE FROM pending_push_notifications");
+    });
+
+    const confirmed = await post(stub, "friend-participant", {
+      action: "confirmFriendRequest", ticketId: String(joined.body.ticketId),
+    });
+    expect(confirmed).toMatchObject({
+      statusCode: 200,
+      body: { status: "CONFIRMED", duplicate: false },
+    });
+
+    const pending = await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec<{
+        recipient_uid: string; notification_type: string; title: string; body: string;
+      }>(
+        "SELECT recipient_uid,notification_type,title,body FROM pending_push_notifications",
+      ).toArray(),
+    );
+    expect(pending).toEqual([expect.objectContaining({
+      recipient_uid: "friend-host",
+      notification_type: "friend_request_sent",
+      title: "Solicitud de amistad enviada",
+    })]);
+
+    const duplicate = await post(stub, "friend-participant", {
+      action: "confirmFriendRequest", ticketId: String(joined.body.ticketId),
+    });
+    expect(duplicate.body.duplicate).toBe(true);
+    const afterDuplicate = await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec<{ count: number }>(
+        "SELECT COUNT(*) AS count FROM pending_push_notifications",
+      ).one(),
+    );
+    expect(afterDuplicate.count).toBe(1);
+  });
+
+  it("notifica a todos los participantes confirmados cuando el anfitrión envía la invitación", async () => {
+    await post(stub, "invite-host", {
+      action: "host", bossId: "invite-notice-boss", requiredParticipants: 2,
+    });
+    const first = await post(stub, "invite-participant-one", {
+      action: "join", bossId: "invite-notice-boss",
+    });
+    const second = await post(stub, "invite-participant-two", {
+      action: "join", bossId: "invite-notice-boss",
+    });
+    expect(first.statusCode).toBe(200);
+    expect(second.statusCode).toBe(200);
+
+    await post(stub, "invite-participant-one", {
+      action: "confirmFriendRequest", ticketId: String(first.body.ticketId),
+    });
+    await post(stub, "invite-participant-two", {
+      action: "confirmFriendRequest", ticketId: String(second.body.ticketId),
+    });
+
+    const hostStatus = await post(stub, "invite-host", { action: "myStatus" });
+    const hostTicket = (hostStatus.body.tickets as Array<Record<string, unknown>>)
+      .find((ticket) => ticket.kind === "HOST");
+    expect(hostTicket?.sessionId).toBeTruthy();
+
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec("DELETE FROM pending_push_notifications");
+    });
+
+    const sent = await post(stub, "invite-host", {
+      action: "invitationSent", sessionId: String(hostTicket?.sessionId),
+    });
+    expect(sent).toMatchObject({ statusCode: 200, body: { status: "CLOSED" } });
+
+    const pending = await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec<{ recipient_uid: string; notification_type: string }>(
+        "SELECT recipient_uid,notification_type FROM pending_push_notifications ORDER BY recipient_uid",
+      ).toArray(),
+    );
+    expect(pending).toEqual([
+      { recipient_uid: "invite-participant-one", notification_type: "raid_invitation_sent" },
+      { recipient_uid: "invite-participant-two", notification_type: "raid_invitation_sent" },
+    ]);
+    expect(pending.some((item) => item.recipient_uid === "invite-host")).toBe(false);
+  });
+
 });

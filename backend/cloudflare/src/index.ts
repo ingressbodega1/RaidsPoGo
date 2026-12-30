@@ -385,8 +385,12 @@ export class QueueCoordinator extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS pending_push_notifications (
         id TEXT PRIMARY KEY,
         host_uid TEXT NOT NULL,
+        recipient_uid TEXT,
         boss_id TEXT NOT NULL,
         session_id TEXT NOT NULL,
+        notification_type TEXT NOT NULL DEFAULT 'participant_joined',
+        title TEXT NOT NULL DEFAULT 'Nuevo participante en tu sala',
+        body TEXT NOT NULL DEFAULT 'Un entrenador se ha unido a tu sala. Revisa la lista de participantes.',
         created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_pending_push_host
@@ -470,6 +474,12 @@ export class QueueCoordinator extends DurableObject<Env> {
         ON CONFLICT(day) DO UPDATE SET tracked_mutations=tracked_mutations+1;
       END;
     `);
+    try { this.ctx.storage.sql.exec("ALTER TABLE pending_push_notifications ADD COLUMN recipient_uid TEXT"); } catch { /* columna existente */ }
+    try { this.ctx.storage.sql.exec("ALTER TABLE pending_push_notifications ADD COLUMN notification_type TEXT NOT NULL DEFAULT 'participant_joined'"); } catch { /* columna existente */ }
+    try { this.ctx.storage.sql.exec("ALTER TABLE pending_push_notifications ADD COLUMN title TEXT NOT NULL DEFAULT 'Nuevo participante en tu sala'"); } catch { /* columna existente */ }
+    try { this.ctx.storage.sql.exec("ALTER TABLE pending_push_notifications ADD COLUMN body TEXT NOT NULL DEFAULT 'Un entrenador se ha unido a tu sala. Revisa la lista de participantes.'"); } catch { /* columna existente */ }
+    this.ctx.storage.sql.exec("UPDATE pending_push_notifications SET recipient_uid=host_uid WHERE recipient_uid IS NULL");
+    this.ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS idx_pending_push_recipient ON pending_push_notifications(recipient_uid, created_at)");
     try { this.ctx.storage.sql.exec("ALTER TABLE tickets ADD COLUMN weather TEXT NOT NULL DEFAULT 'SIN_CLIMA'"); } catch { /* columna existente */ }
     try { this.ctx.storage.sql.exec("ALTER TABLE tickets ADD COLUMN gym_team TEXT NOT NULL DEFAULT 'NEUTRAL'"); } catch { /* columna existente */ }
     try {
@@ -643,6 +653,13 @@ export class QueueCoordinator extends DurableObject<Env> {
     return { registered: true };
   }
 
+  private enqueuePushNotification(hostUid: string, recipientUid: string, bossId: string, sessionId: string, type: string, title: string, body: string): void {
+    this.ctx.storage.sql.exec(
+      "INSERT OR IGNORE INTO pending_push_notifications(id,host_uid,recipient_uid,boss_id,session_id,notification_type,title,body,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+      crypto.randomUUID(), hostUid, recipientUid, bossId, sessionId, type, title, body, Date.now(),
+    );
+  }
+
   private async dispatchPendingPushNotifications(): Promise<void> {
     if (!this.pushEnv.FIREBASE_CLIENT_EMAIL || !this.pushEnv.FIREBASE_PRIVATE_KEY) {
       console.error("FCM no configurado: faltan FIREBASE_CLIENT_EMAIL o FIREBASE_PRIVATE_KEY.");
@@ -650,9 +667,10 @@ export class QueueCoordinator extends DurableObject<Env> {
     }
 
     const notifications = this.ctx.storage.sql.exec<{
-      id: string; host_uid: string; boss_id: string; session_id: string;
+      id: string; host_uid: string; recipient_uid: string; boss_id: string; session_id: string;
+      notification_type: string; title: string; body: string;
     }>(
-      "SELECT id,host_uid,boss_id,session_id FROM pending_push_notifications ORDER BY created_at ASC LIMIT 50",
+      "SELECT id,host_uid,COALESCE(recipient_uid,host_uid) AS recipient_uid,boss_id,session_id,notification_type,title,body FROM pending_push_notifications ORDER BY created_at ASC LIMIT 50",
     ).toArray();
     if (notifications.length === 0) return;
 
@@ -671,10 +689,10 @@ export class QueueCoordinator extends DurableObject<Env> {
     for (const notification of notifications) {
       const devices = this.ctx.storage.sql.exec<{ token: string }>(
         "SELECT token FROM push_tokens WHERE uid=? ORDER BY updated_at DESC LIMIT 5",
-        notification.host_uid,
+        notification.recipient_uid,
       ).toArray();
       if (devices.length === 0) {
-        console.warn("Aviso FCM pendiente: el anfitrión todavía no tiene tokens registrados.");
+        console.warn("Aviso FCM pendiente: el destinatario todavía no tiene tokens registrados.");
         continue;
       }
 
@@ -693,11 +711,11 @@ export class QueueCoordinator extends DurableObject<Env> {
                 message: {
                   token: device.token,
                   notification: {
-                    title: "Nuevo participante en tu sala",
-                    body: "Un entrenador se ha unido a tu sala. Revisa la lista de participantes.",
+                    title: notification.title,
+                    body: notification.body,
                   },
                   data: {
-                    type: "participant_joined",
+                    type: notification.notification_type,
                     sessionId: notification.session_id,
                     bossId: notification.boss_id,
                   },
@@ -721,7 +739,7 @@ export class QueueCoordinator extends DurableObject<Env> {
             if (response.status === 404 || response.status === 410) {
               this.ctx.storage.sql.exec(
                 "DELETE FROM push_tokens WHERE uid=? AND token=?",
-                notification.host_uid, device.token,
+                notification.recipient_uid, device.token,
               );
             }
           }
@@ -1033,6 +1051,7 @@ export class QueueCoordinator extends DurableObject<Env> {
     });
     this.markStatus(uid);
     this.markStatus(member.host_uid);
+    this.enqueuePushNotification(member.host_uid, member.host_uid, member.boss_id, member.session_id, "friend_request_sent", "Solicitud de amistad enviada", "Un participante ya envió su solicitud de amistad. Revisa la sala.");
     if (hostDeadline > 0) this.markBoss(member.boss_id);
     return {
       status: "CONFIRMED",
@@ -1089,7 +1108,7 @@ export class QueueCoordinator extends DurableObject<Env> {
     }
     this.enforceDailyMutationBudget(false);
     const participantUids = this.ctx.storage.sql.exec<{ uid: string }>(
-      "SELECT uid FROM session_members WHERE session_id=?",
+      "SELECT uid FROM session_members WHERE session_id=? AND status='CONFIRMED'",
       sessionId,
     ).toArray();
     this.markStatus(uid);
@@ -1126,6 +1145,9 @@ export class QueueCoordinator extends DurableObject<Env> {
       "UPDATE session_members SET status='CLOSED' WHERE session_id=? AND status='CONFIRMED'",
       sessionId,
     );
+    for (const participant of participantUids) {
+      this.enqueuePushNotification(uid, participant.uid, session.boss_id, sessionId, "raid_invitation_sent", "Invitación de incursión enviada", "El anfitrión ya envió las invitaciones para la incursión.");
+    }
     return { status: "CLOSED", sessionId };
   }
 
