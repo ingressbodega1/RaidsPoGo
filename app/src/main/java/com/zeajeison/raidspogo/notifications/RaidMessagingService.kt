@@ -5,6 +5,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -38,7 +40,16 @@ class RaidMessagingService : FirebaseMessagingService() {
                     CHANNEL_ID,
                     "Actividad de salas",
                     NotificationManager.IMPORTANCE_HIGH
-                ).apply { description = "Avisos cuando un entrenador se une a una de tus salas." }
+                ).apply {
+                    description = "Avisos cuando un entrenador se une a una de tus salas."
+                    setSound(
+                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                }
             )
         }
 
@@ -64,6 +75,6 @@ class RaidMessagingService : FirebaseMessagingService() {
     }
 
     private companion object {
-        const val CHANNEL_ID = "raid_room_activity"
+        const val CHANNEL_ID = "raid_room_activity_v2"
     }
 }
