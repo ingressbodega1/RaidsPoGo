@@ -748,6 +748,30 @@ private fun QueueTicketPanel(
                     }
                 }
                 ticket.kind == "TRAINER" && ticket.sessionStatus == "CLOSED" -> {
+                    if (ticket.locationLatitude != null && ticket.locationLongitude != null) {
+                        val coordinate = String.format(
+                            Locale.US, "%.6f,%.6f",
+                            ticket.locationLatitude, ticket.locationLongitude
+                        )
+                        val clipboard = LocalClipboardManager.current
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("📍 Ubicación de la incursión", color = RaidGreen, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "${ticket.locationCity ?: "Ciudad no identificada"}, ${ticket.locationCountry ?: "País no identificado"}",
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(coordinate, modifier = Modifier.weight(1f), color = RaidBlue, fontWeight = FontWeight.Bold)
+                                IconButton(
+                                    onClick = { clipboard.setText(AnnotatedString(coordinate)) },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(Icons.Outlined.ContentCopy, contentDescription = "Copiar coordenadas", tint = RaidBlue)
+                                }
+                            }
+                        }
+                    }
                     Text("Evalúa al anfitrión al finalizar la incursión.", color = RaidMuted)
                 }
                 ticket.kind == "TRAINER" && ticket.sessionStatus == "COMPLETED" &&
