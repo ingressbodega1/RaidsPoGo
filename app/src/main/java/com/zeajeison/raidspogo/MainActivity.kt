@@ -1,6 +1,8 @@
 package com.zeajeison.raidspogo
 
 import android.os.Bundle
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.Manifest
@@ -83,7 +85,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel("raid_room_activity", "Actividad de salas", NotificationManager.IMPORTANCE_HIGH)
+                NotificationChannel("raid_room_activity_v2", "Actividad de salas", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Avisos cuando un entrenador se une a una de tus salas."
+                    setSound(
+                        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                }
             )
         }
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -349,7 +360,7 @@ private fun PantallaInicioRaids(
         FilaInformativa("3", "Confirma tu participación y evalúa la experiencia.")
         Spacer(modifier = Modifier.weight(1f))
         Text(
-            text = "Versión 1.0.0",
+            text = "Versión ${com.zeajeison.raidspogo.BuildConfig.VERSION_NAME}",
             color = TextoSecundario,
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.align(Alignment.CenterHorizontally)
