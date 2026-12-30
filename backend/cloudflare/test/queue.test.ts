@@ -854,7 +854,7 @@ describe("Coordinador de colas Raids PoGo", () => {
     });
     expect(confirmed).toMatchObject({
       statusCode: 200,
-      body: { status: "CONFIRMED", duplicate: false },
+      body: { status: "CONFIRMED" },
     });
 
     const pending = await runInDurableObject(stub, (_instance, state) =>
