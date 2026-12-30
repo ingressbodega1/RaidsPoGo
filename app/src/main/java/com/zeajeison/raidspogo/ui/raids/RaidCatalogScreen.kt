@@ -687,14 +687,14 @@ private fun QueueTicketPanel(
         ) {
             when {
                 ticket.kind == "HOST" && ticket.sessionStatus == "CLOSED" -> {
-                    Text("La sala está cerrada. Confirma cuando hayas terminado la incursión.", color = Color.White)
+                    Text("La invitación fue enviada. La incursión se marcará como completada automáticamente en 5 minutos. Puedes finalizarla antes si ya terminó.", color = Color.White)
                     Button(
                         onClick = { ticket.sessionId?.let(viewModel::completeRaid) },
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !state.isLoading && ticket.sessionId != null,
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF278B5A)),
                         shape = RoundedCornerShape(10.dp)
-                    ) { Text("Incursión completada") }
+                    ) { Text("Finalizar incursión ahora") }
                 }
                 ticket.kind == "HOST" && ticket.sessionStatus == "COMPLETED" -> {
                     Text("Evalúa a los participantes de esta incursión.", color = RaidGreen, fontWeight = FontWeight.Bold)
@@ -703,7 +703,7 @@ private fun QueueTicketPanel(
                     }
                 }
                 ticket.kind == "TRAINER" && ticket.sessionStatus == "CLOSED" -> {
-                    Text("La sala se cerró. Espera a que el anfitrión confirme que la incursión se completó.", color = RaidMuted)
+                    Text("La invitación fue enviada. La incursión se marcará como completada automáticamente en 5 minutos; después podrás evaluar al anfitrión.", color = RaidMuted)
                 }
                 ticket.kind == "TRAINER" && ticket.sessionStatus == "COMPLETED" &&
                     !ticket.participantReviewSubmitted -> {

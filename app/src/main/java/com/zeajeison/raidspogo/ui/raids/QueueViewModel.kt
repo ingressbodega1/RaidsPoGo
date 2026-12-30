@@ -32,7 +32,13 @@ data class QueueUiState(
         counts[bossId] ?: QueueBossCount(bossId, 0, 0)
 
     fun globalActiveTicket(): QueueTicket? =
-        tickets.firstOrNull { it.status in setOf("WAITING", "PRIORITY", "ASSIGNED", "CLOSED") }
+        tickets.firstOrNull { ticket ->
+            ticket.status in setOf("WAITING", "PRIORITY", "ASSIGNED", "CLOSED") ||
+                (ticket.sessionStatus == "COMPLETED" && (
+                    (ticket.kind == "HOST" && ticket.participants.any { it.hostEvaluation == null }) ||
+                        (ticket.kind == "TRAINER" && !ticket.participantReviewSubmitted)
+                    ))
+        }
 
     fun activeTicketFor(bossId: String): QueueTicket? =
         globalActiveTicket()?.takeIf { it.bossId == bossId }
@@ -138,7 +144,7 @@ class QueueViewModel(
     }
 
     fun invitationSent(sessionId: String) {
-        performAction("La sala se cerró. Cuando termine la incursión, pulsa «Incursión completada».") {
+        performAction("Invitación enviada. La incursión se marcará como completada automáticamente en 5 minutos.") {
             repository.invitationSent(sessionId)
         }
     }
