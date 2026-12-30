@@ -364,7 +364,7 @@ private fun PantallaInicioRaids(
         FilaInformativa("3", "Confirma tu participación y evalúa la experiencia.")
         Spacer(modifier = Modifier.weight(1f))
         Text(
-            text = "Versión ${com.zeajeison.raidspogo.BuildConfig.VERSION_NAME}",
+            text = "Versión 1.0.2",
             color = TextoSecundario,
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.align(Alignment.CenterHorizontally)
