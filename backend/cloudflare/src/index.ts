@@ -331,7 +331,6 @@ export class QueueCoordinator extends DurableObject<Env> {
   private readonly pushEnv: Env;
   private readonly pendingStatusUids = new Set<string>();
   private readonly pendingBossIds = new Set<string>();
-  private readonly pendingPushNotifications: Array<{ hostUid: string; bossId: string; sessionId: string }> = [];
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -383,6 +382,15 @@ export class QueueCoordinator extends DurableObject<Env> {
         updated_at INTEGER NOT NULL,
         PRIMARY KEY(uid, token)
       );
+      CREATE TABLE IF NOT EXISTS pending_push_notifications (
+        id TEXT PRIMARY KEY,
+        host_uid TEXT NOT NULL,
+        boss_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_pending_push_host
+        ON pending_push_notifications(host_uid, created_at);
       CREATE INDEX IF NOT EXISTS idx_push_tokens_uid ON push_tokens(uid, updated_at);
       CREATE INDEX IF NOT EXISTS idx_members_deadline
         ON session_members(status, confirm_deadline);
@@ -636,18 +644,39 @@ export class QueueCoordinator extends DurableObject<Env> {
   }
 
   private async dispatchPendingPushNotifications(): Promise<void> {
-    if (this.pendingPushNotifications.length === 0) return;
-    const notifications = this.pendingPushNotifications.splice(0);
-    if (!this.pushEnv.FIREBASE_CLIENT_EMAIL || !this.pushEnv.FIREBASE_PRIVATE_KEY) return;
+    if (!this.pushEnv.FIREBASE_CLIENT_EMAIL || !this.pushEnv.FIREBASE_PRIVATE_KEY) {
+      console.error("FCM no configurado: faltan FIREBASE_CLIENT_EMAIL o FIREBASE_PRIVATE_KEY.");
+      return;
+    }
+
+    const notifications = this.ctx.storage.sql.exec<{
+      id: string; host_uid: string; boss_id: string; session_id: string;
+    }>(
+      "SELECT id,host_uid,boss_id,session_id FROM pending_push_notifications ORDER BY created_at ASC LIMIT 50",
+    ).toArray();
+    if (notifications.length === 0) return;
+
+    let accessToken: string;
     try {
-      const accessToken = await firebaseMessagingAccessToken(this.pushEnv);
-      if (!accessToken) return;
-      for (const notification of notifications) {
-        const devices = this.ctx.storage.sql.exec<{ token: string }>(
-          "SELECT token FROM push_tokens WHERE uid=? ORDER BY updated_at DESC LIMIT 5",
-          notification.hostUid,
-        ).toArray();
-        for (const device of devices) {
+      accessToken = await firebaseMessagingAccessToken(this.pushEnv);
+    } catch (error) {
+      console.error("No se pudo obtener el token OAuth de Firebase Messaging:", error);
+      return;
+    }
+
+    for (const notification of notifications) {
+      const devices = this.ctx.storage.sql.exec<{ token: string }>(
+        "SELECT token FROM push_tokens WHERE uid=? ORDER BY updated_at DESC LIMIT 5",
+        notification.host_uid,
+      ).toArray();
+      if (devices.length === 0) {
+        console.warn("Aviso FCM pendiente: el anfitrión todavía no tiene tokens registrados.");
+        continue;
+      }
+
+      let delivered = false;
+      for (const device of devices) {
+        try {
           const response = await fetch(
             "https://fcm.googleapis.com/v1/projects/" + encodeURIComponent(this.pushEnv.FIREBASE_PROJECT_ID) + "/messages:send",
             {
@@ -665,24 +694,44 @@ export class QueueCoordinator extends DurableObject<Env> {
                   },
                   data: {
                     type: "participant_joined",
-                    sessionId: notification.sessionId,
-                    bossId: notification.bossId,
+                    sessionId: notification.session_id,
+                    bossId: notification.boss_id,
                   },
-                  android: { priority: "high" },
+                  android: {
+                    priority: "high",
+                    notification: {
+                      channel_id: "raid_room_activity_v2",
+                      sound: "default",
+                    },
+                  },
                 },
               }),
             },
           );
-          if (response.status === 404 || response.status === 410) {
-            this.ctx.storage.sql.exec(
-              "DELETE FROM push_tokens WHERE uid=? AND token=?",
-              notification.hostUid, device.token,
-            );
+
+          if (response.ok) {
+            delivered = true;
+          } else {
+            const detail = (await response.text()).slice(0, 1000);
+            console.error("FCM rechazó una notificación. HTTP", response.status, detail);
+            if (response.status === 404 || response.status === 410) {
+              this.ctx.storage.sql.exec(
+                "DELETE FROM push_tokens WHERE uid=? AND token=?",
+                notification.host_uid, device.token,
+              );
+            }
           }
+        } catch (error) {
+          console.error("Error de red enviando notificación FCM:", error);
         }
       }
-    } catch {
-      // Un fallo de FCM nunca debe bloquear la asignación de participantes ni las colas.
+
+      if (delivered) {
+        this.ctx.storage.sql.exec(
+          "DELETE FROM pending_push_notifications WHERE id=?",
+          notification.id,
+        );
+      }
     }
   }
 
@@ -933,7 +982,10 @@ export class QueueCoordinator extends DurableObject<Env> {
           "INSERT INTO session_members (session_id,ticket_id,uid,confirm_deadline,status) VALUES (?,?,?,?, 'PENDING')",
           sessionId, participant.id, participant.uid, now + TRAINER_CONFIRM_MS,
         );
-        this.pendingPushNotifications.push({ hostUid: host.uid, bossId, sessionId });
+        this.ctx.storage.sql.exec(
+          "INSERT OR IGNORE INTO pending_push_notifications(id,host_uid,boss_id,session_id,created_at) VALUES(?,?,?,?,?)",
+          crypto.randomUUID(), host.uid, bossId, sessionId, now,
+        );
       }
       this.markBoss(bossId);
     }
