@@ -125,9 +125,21 @@ class QueueViewModel(
         }
     }
 
-    fun host(bossId: String, requiredParticipants: Int, weather: String, gymTeam: String) {
+    fun host(
+        bossId: String,
+        requiredParticipants: Int,
+        weather: String,
+        gymTeam: String,
+        locationLatitude: Double? = null,
+        locationLongitude: Double? = null,
+        locationCity: String? = null,
+        locationCountry: String? = null
+    ) {
         performAction(null) {
-            repository.host(bossId, requiredParticipants, weather, gymTeam)
+            repository.host(
+                bossId, requiredParticipants, weather, gymTeam,
+                locationLatitude, locationLongitude, locationCity, locationCountry
+            )
         }
     }
 

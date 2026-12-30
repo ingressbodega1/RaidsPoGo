@@ -65,7 +65,11 @@ data class QueueTicket(
     val queuePosition: Int? = null,
     val hostQueueDeadline: Long? = null,
     val weather: String = "SIN_CLIMA",
-    val gymTeam: String = "NEUTRAL"
+    val gymTeam: String = "NEUTRAL",
+    val locationLatitude: Double? = null,
+    val locationLongitude: Double? = null,
+    val locationCity: String? = null,
+    val locationCountry: String? = null
 )
 
 data class QueueUserStatus(val tickets: List<QueueTicket>)
@@ -121,14 +125,22 @@ class QueueRepository(
         bossId: String,
         requiredParticipants: Int,
         weather: String,
-        gymTeam: String
+        gymTeam: String,
+        locationLatitude: Double? = null,
+        locationLongitude: Double? = null,
+        locationCity: String? = null,
+        locationCountry: String? = null
     ): QueueActionResult = post(
         "host",
         mapOf(
             "bossId" to bossId,
             "requiredParticipants" to requiredParticipants,
             "weather" to weather,
-            "gymTeam" to gymTeam
+            "gymTeam" to gymTeam,
+            "locationLatitude" to locationLatitude,
+            "locationLongitude" to locationLongitude,
+            "locationCity" to locationCity,
+            "locationCountry" to locationCountry
         )
     )
 
@@ -386,7 +398,11 @@ class QueueRepository(
                         participantReviewSubmitted = item.optBoolean("participantReviewSubmitted"),
                         queuePosition = item.optInt("queuePosition").takeIf { item.has("queuePosition") && !item.isNull("queuePosition") && it > 0 },
                         weather = item.optString("weather", "SIN_CLIMA"),
-                        gymTeam = item.optString("gymTeam", "NEUTRAL")
+                        gymTeam = item.optString("gymTeam", "NEUTRAL"),
+                        locationLatitude = if (item.has("locationLatitude") && !item.isNull("locationLatitude")) item.optDouble("locationLatitude") else null,
+                        locationLongitude = if (item.has("locationLongitude") && !item.isNull("locationLongitude")) item.optDouble("locationLongitude") else null,
+                        locationCity = item.optString("locationCity").takeIf { it.isNotBlank() && it != "null" },
+                        locationCountry = item.optString("locationCountry").takeIf { it.isNotBlank() && it != "null" }
                     )
                 )
             }

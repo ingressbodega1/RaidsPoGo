@@ -431,6 +431,11 @@ private fun QueueCardControls(
     var requestedParticipants by remember(boss.id) { mutableIntStateOf(5) }
     var selectedWeather by remember(boss.id) { mutableStateOf("SOLEADO") }
     var selectedGymTeam by remember(boss.id) { mutableStateOf("INSTINCT") }
+    var showLocationPicker by remember(boss.id) { mutableStateOf(false) }
+    var selectedLocationLatitude by remember(boss.id) { mutableStateOf<Double?>(null) }
+    var selectedLocationLongitude by remember(boss.id) { mutableStateOf<Double?>(null) }
+    var selectedLocationCity by remember(boss.id) { mutableStateOf<String?>(null) }
+    var selectedLocationCountry by remember(boss.id) { mutableStateOf<String?>(null) }
 
     if (showHostDialog) {
         Dialog(
@@ -544,6 +549,27 @@ private fun QueueCardControls(
                         }
                     }
 
+                    OutlinedButton(
+                        onClick = { showLocationPicker = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (selectedLocationLatitude != null && selectedLocationLongitude != null)
+                                "📍 ${selectedLocationCity.orEmpty()}, ${selectedLocationCountry.orEmpty()}"
+                            else "📍 Seleccionar ubicación en el mapa"
+                        )
+                    }
+                    if (selectedLocationLatitude != null && selectedLocationLongitude != null) {
+                        TextButton(
+                            onClick = {
+                                selectedLocationLatitude = null
+                                selectedLocationLongitude = null
+                                selectedLocationCity = null
+                                selectedLocationCountry = null
+                            }
+                        ) { Text("Quitar ubicación") }
+                    }
+
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("🔴", fontSize = 23.sp)
                         Spacer(Modifier.width(10.dp))
@@ -600,7 +626,11 @@ private fun QueueCardControls(
                     Button(
                         onClick = {
                             showHostDialog = false
-                            viewModel.host(boss.id, requestedParticipants, selectedWeather, selectedGymTeam)
+                            viewModel.host(
+                                boss.id, requestedParticipants, selectedWeather, selectedGymTeam,
+                                selectedLocationLatitude, selectedLocationLongitude,
+                                selectedLocationCity, selectedLocationCountry
+                            )
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                         enabled = !state.isLoading && globalActiveTicket == null,
@@ -616,6 +646,21 @@ private fun QueueCardControls(
                 }
             }
         }
+    }
+
+    if (showLocationPicker) {
+        RaidLocationPickerDialog(
+            initialLatitude = selectedLocationLatitude,
+            initialLongitude = selectedLocationLongitude,
+            onDismiss = { showLocationPicker = false },
+            onConfirm = { latitude, longitude, city, country ->
+                selectedLocationLatitude = latitude
+                selectedLocationLongitude = longitude
+                selectedLocationCity = city
+                selectedLocationCountry = country
+                showLocationPicker = false
+            }
+        )
     }
 
     Row(
@@ -703,7 +748,7 @@ private fun QueueTicketPanel(
                     }
                 }
                 ticket.kind == "TRAINER" && ticket.sessionStatus == "CLOSED" -> {
-                    Text("La invitación fue enviada. La incursión se marcará como completada automáticamente en 5 minutos; después podrás evaluar al anfitrión.", color = RaidMuted)
+                    Text("Evalúa al anfitrión al finalizar la incursión.", color = RaidMuted)
                 }
                 ticket.kind == "TRAINER" && ticket.sessionStatus == "COMPLETED" &&
                     !ticket.participantReviewSubmitted -> {
@@ -830,6 +875,30 @@ private fun QueueTicketPanel(
                 ticket.status == "ASSIGNED" && ticket.kind == "TRAINER" -> {
                     val host = ticket.hostUid?.let { state.profiles[it] }
                     Text("Te asignaron a una sala.", color = RaidGreen, fontWeight = FontWeight.Bold)
+                    if (ticket.locationLatitude != null && ticket.locationLongitude != null) {
+                        val coordinate = String.format(
+                            Locale.US, "%.6f,%.6f",
+                            ticket.locationLatitude, ticket.locationLongitude
+                        )
+                        val clipboard = LocalClipboardManager.current
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("📍 Ubicación de la incursión", color = RaidGreen, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "${ticket.locationCity ?: "Ciudad no identificada"}, ${ticket.locationCountry ?: "País no identificado"}",
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(coordinate, modifier = Modifier.weight(1f), color = RaidBlue, fontWeight = FontWeight.Bold)
+                                IconButton(
+                                    onClick = { clipboard.setText(AnnotatedString(coordinate)) },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(Icons.Outlined.ContentCopy, contentDescription = "Copiar coordenadas", tint = RaidBlue)
+                                }
+                            }
+                        }
+                    }
                     if (host != null) {
                         val clipboard = LocalClipboardManager.current
                         Text("Anfitrión: ${host.nickname}", color = Color.White)
