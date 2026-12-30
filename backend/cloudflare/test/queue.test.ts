@@ -35,6 +35,57 @@ describe("Coordinador de colas Raids PoGo", () => {
     stub = newStub();
   });
 
+  it("guarda la ubicación del anfitrión y la entrega a todos los participantes", async () => {
+    const host = await post(stub, "location-host", {
+      action: "host",
+      bossId: "location-raid",
+      requiredParticipants: 1,
+      locationLatitude: 40.7552,
+      locationLongitude: -73.983,
+      locationCity: "Nueva York",
+      locationCountry: "Estados Unidos",
+    });
+    expect(host.statusCode).toBe(200);
+
+    const trainer = await post(stub, "location-trainer", {
+      action: "join",
+      bossId: "location-raid",
+    });
+    expect(trainer.statusCode).toBe(200);
+
+    const hostStatus = await post(stub, "location-host", { action: "myStatus" });
+    const hostTicket = (hostStatus.body.tickets as Array<Record<string, unknown>>)
+      .find((ticket) => ticket.kind === "HOST");
+    expect(hostTicket).toMatchObject({
+      locationLatitude: 40.7552,
+      locationLongitude: -73.983,
+      locationCity: "Nueva York",
+      locationCountry: "Estados Unidos",
+    });
+
+    const trainerStatus = await post(stub, "location-trainer", { action: "myStatus" });
+    const trainerTicket = (trainerStatus.body.tickets as Array<Record<string, unknown>>)[0];
+    expect(trainerTicket).toMatchObject({
+      locationLatitude: 40.7552,
+      locationLongitude: -73.983,
+      locationCity: "Nueva York",
+      locationCountry: "Estados Unidos",
+    });
+  });
+
+  it("rechaza coordenadas de ubicación fuera de rango o incompletas", async () => {
+    const invalid = await post(stub, "invalid-location-host", {
+      action: "host",
+      bossId: "invalid-location-raid",
+      requiredParticipants: 1,
+      locationLatitude: 91,
+      locationLongitude: -73.983,
+      locationCity: "Lugar",
+      locationCountry: "País",
+    });
+    expect(invalid.statusCode).toBe(400);
+  });
+
   it("acepta identificadores exactos del catálogo con espacios y Unicode", async () => {
     const bossId = "raid:5_star:Shadow Dialga";
     const result = await post(stub, "catalog-user", { action: "join", bossId });

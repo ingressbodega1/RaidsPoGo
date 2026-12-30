@@ -30,6 +30,10 @@ interface TicketRow {
   status: string;
   seq: number;
   session_id: string | null;
+  location_lat: number | null;
+  location_lon: number | null;
+  location_city: string | null;
+  location_country: string | null;
 }
 
 interface SessionRow {
@@ -348,6 +352,10 @@ export class QueueCoordinator extends DurableObject<Env> {
         status TEXT NOT NULL,
         seq INTEGER NOT NULL,
         session_id TEXT,
+        location_lat REAL,
+        location_lon REAL,
+        location_city TEXT,
+        location_country TEXT,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
@@ -483,6 +491,10 @@ export class QueueCoordinator extends DurableObject<Env> {
     this.ctx.storage.sql.exec("CREATE INDEX IF NOT EXISTS idx_pending_push_recipient ON pending_push_notifications(recipient_uid, created_at)");
     try { this.ctx.storage.sql.exec("ALTER TABLE tickets ADD COLUMN weather TEXT NOT NULL DEFAULT 'SIN_CLIMA'"); } catch { /* columna existente */ }
     try { this.ctx.storage.sql.exec("ALTER TABLE tickets ADD COLUMN gym_team TEXT NOT NULL DEFAULT 'NEUTRAL'"); } catch { /* columna existente */ }
+    try { this.ctx.storage.sql.exec("ALTER TABLE tickets ADD COLUMN location_lat REAL"); } catch { /* columna existente */ }
+    try { this.ctx.storage.sql.exec("ALTER TABLE tickets ADD COLUMN location_lon REAL"); } catch { /* columna existente */ }
+    try { this.ctx.storage.sql.exec("ALTER TABLE tickets ADD COLUMN location_city TEXT"); } catch { /* columna existente */ }
+    try { this.ctx.storage.sql.exec("ALTER TABLE tickets ADD COLUMN location_country TEXT"); } catch { /* columna existente */ }
     try {
       this.ctx.storage.sql.exec("ALTER TABLE raid_sessions ADD COLUMN completed_at INTEGER");
     } catch {
@@ -558,13 +570,29 @@ export class QueueCoordinator extends DurableObject<Env> {
           }
           const weather = typeof body.weather === "string" ? body.weather : "SOLEADO";
           const gymTeam = typeof body.gymTeam === "string" ? body.gymTeam : "NEUTRAL";
-          if (!["SOLEADO","PARCIAL_NUBLADO","NUBLADO","LLUVIOSO","VIENTO","NIEVE","NIEBLA"].includes(weather)) {
+          const hasLatitude = typeof body.locationLatitude === "number" && Number.isFinite(body.locationLatitude);
+          const hasLongitude = typeof body.locationLongitude === "number" && Number.isFinite(body.locationLongitude);
+          const locationLatitude = hasLatitude ? Number(body.locationLatitude) : null;
+          const locationLongitude = hasLongitude ? Number(body.locationLongitude) : null;
+          const locationCity = typeof body.locationCity === "string" ? body.locationCity.trim() : "";
+          const locationCountry = typeof body.locationCountry === "string" ? body.locationCountry.trim() : "";
+          if (hasLatitude !== hasLongitude ||
+              (hasLatitude && (locationLatitude! < -90 || locationLatitude! > 90 || locationLongitude! < -180 || locationLongitude! > 180)) ||
+              (hasLatitude && (!locationCity || locationCity.length > 120 || !locationCountry || locationCountry.length > 120)) ||
+              (!hasLatitude && (locationCity.length > 0 || locationCountry.length > 0))) {
+            return json({ error: "La ubicación de la incursión no es válida." }, 400);
+          }
+          if (![ "SOLEADO","PARCIAL_NUBLADO","NUBLADO","LLUVIOSO","VIENTO","NIEVE","NIEBLA"].includes(weather)) {
             return json({ error: "Selecciona un clima válido." }, 400);
           }
           if (!["NEUTRAL","INSTINCT","VALOR","MYSTIC"].includes(gymTeam)) {
             return json({ error: "Selecciona un equipo de gimnasio válido." }, 400);
           }
-          result = this.host(uid, body.bossId, Number(body.requiredParticipants), weather, gymTeam);
+          result = this.host(
+            uid, body.bossId, Number(body.requiredParticipants), weather, gymTeam,
+            locationLatitude, locationLongitude,
+            locationCity || null, locationCountry || null,
+          );
           countsChanged = true;
           break;
         case "registerPushToken":
@@ -839,6 +867,10 @@ export class QueueCoordinator extends DurableObject<Env> {
             requestedParticipants: session.requested_count,
             weather: ticket.weather ?? "SIN_CLIMA",
             gymTeam: ticket.gym_team ?? "NEUTRAL",
+            locationLatitude: ticket.location_lat ?? null,
+            locationLongitude: ticket.location_lon ?? null,
+            locationCity: ticket.location_city ?? null,
+            locationCountry: ticket.location_country ?? null,
             participants,
           };
         }
@@ -847,6 +879,15 @@ export class QueueCoordinator extends DurableObject<Env> {
           "SELECT * FROM raid_sessions WHERE id=?",
           ticket.session_id,
         ).toArray()[0];
+        const hostLocation = session ? this.ctx.storage.sql.exec<{
+          location_lat: number | null;
+          location_lon: number | null;
+          location_city: string | null;
+          location_country: string | null;
+        }>(
+          "SELECT location_lat,location_lon,location_city,location_country FROM tickets WHERE id=?",
+          session.host_ticket_id,
+        ).toArray()[0] : null;
         const member = this.ctx.storage.sql.exec<{
           status: string; confirm_deadline: number;
         }>(
@@ -871,6 +912,10 @@ export class QueueCoordinator extends DurableObject<Env> {
             "SELECT gym_team FROM tickets WHERE id=?",
             session.host_ticket_id,
           ).one().gym_team : "NEUTRAL",
+          locationLatitude: hostLocation?.location_lat ?? null,
+          locationLongitude: hostLocation?.location_lon ?? null,
+          locationCity: hostLocation?.location_city ?? null,
+          locationCountry: hostLocation?.location_country ?? null,
           confirmationStatus: member?.status ?? "UNKNOWN",
           confirmDeadline: member?.confirm_deadline ?? null,
           participantReviewSubmitted: Boolean(this.ctx.storage.sql.exec<{ session_id: string }>(
@@ -945,7 +990,17 @@ export class QueueCoordinator extends DurableObject<Env> {
     return { ticketId, status: ticket?.status ?? "WAITING" };
   }
 
-  private host(uid: string, bossId: string, requestedCount: number, weather: string, gymTeam: string): unknown {
+  private host(
+    uid: string,
+    bossId: string,
+    requestedCount: number,
+    weather: string,
+    gymTeam: string,
+    locationLatitude: number | null,
+    locationLongitude: number | null,
+    locationCity: string | null,
+    locationCountry: string | null,
+  ): unknown {
     this.requireNoPendingEvaluations(uid);
     const existing = this.ctx.storage.sql.exec<TicketRow>(
       "SELECT * FROM tickets WHERE uid = ? AND boss_id = ? AND kind = 'HOST' AND status IN ('WAITING','ASSIGNED') LIMIT 1",
@@ -968,8 +1023,10 @@ export class QueueCoordinator extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       this.incrementDailyTicketCount();
       this.ctx.storage.sql.exec(
-        "INSERT INTO tickets (id,uid,boss_id,kind,requested_count,weather,gym_team,status,seq,created_at,updated_at) VALUES (?,?,?,'HOST',?,?,?,'WAITING',?,?,?)",
-        ticketId, uid, bossId, requestedCount, weather, gymTeam, this.nextSequence(), now, now,
+        "INSERT INTO tickets (id,uid,boss_id,kind,requested_count,weather,gym_team,location_lat,location_lon,location_city,location_country,status,seq,created_at,updated_at) VALUES (?,?,?,'HOST',?,?,?,?,?,?,?, 'WAITING',?,?,?)",
+        ticketId, uid, bossId, requestedCount, weather, gymTeam,
+        locationLatitude, locationLongitude, locationCity, locationCountry,
+        this.nextSequence(), now, now,
       );
       this.matchBoss(bossId, now);
     });
