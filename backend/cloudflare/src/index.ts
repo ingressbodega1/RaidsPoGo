@@ -883,27 +883,29 @@ export class QueueCoordinator extends DurableObject<Env> {
   }
 
   private requireNoPendingEvaluations(uid: string): void {
-    const pendingHostReview = this.ctx.storage.sql.exec<{ pending: number }>(
-      `SELECT 1 AS pending FROM raid_sessions s
-       WHERE s.host_uid=? AND s.status='COMPLETED'
-         AND EXISTS (
-           SELECT 1 FROM session_members m
-           LEFT JOIN host_participant_reviews r
-             ON r.session_id=m.session_id AND r.participant_uid=m.uid
-           WHERE m.session_id=s.id AND r.session_id IS NULL
-         ) LIMIT 1`,
-      uid,
-    ).toArray()[0];
-    const pendingParticipantReview = this.ctx.storage.sql.exec<{ pending: number }>(
-      `SELECT 1 AS pending FROM session_members m
+    const pendingHostReviews = this.ctx.storage.sql.exec<{ count: number }>(
+      `SELECT COUNT(*) AS count
+       FROM session_members m
        JOIN raid_sessions s ON s.id=m.session_id
-       LEFT JOIN participant_host_reviews r
-         ON r.session_id=m.session_id AND r.participant_uid=m.uid
-       WHERE m.uid=? AND s.status='COMPLETED' AND r.session_id IS NULL
-       LIMIT 1`,
+       WHERE s.host_uid=? AND s.status='COMPLETED'
+         AND NOT EXISTS (
+           SELECT 1 FROM host_participant_reviews r
+           WHERE r.session_id=m.session_id AND r.participant_uid=m.uid
+         )`,
       uid,
-    ).toArray()[0];
-    if (pendingHostReview || pendingParticipantReview) {
+    ).one().count;
+    const pendingParticipantReviews = this.ctx.storage.sql.exec<{ count: number }>(
+      `SELECT COUNT(*) AS count
+       FROM session_members m
+       JOIN raid_sessions s ON s.id=m.session_id
+       WHERE m.uid=? AND s.status='COMPLETED'
+         AND NOT EXISTS (
+           SELECT 1 FROM participant_host_reviews r
+           WHERE r.session_id=m.session_id AND r.participant_uid=m.uid
+         )`,
+      uid,
+    ).one().count;
+    if (pendingHostReviews > 0 || pendingParticipantReviews > 0) {
       throw new Error("Tienes evaluaciones pendientes de una incursión anterior. Complétalas antes de unirte o crear otra sala.");
     }
   }
