@@ -1,6 +1,7 @@
 package com.zeajeison.raidspogo
 
 import android.os.Bundle
+import android.util.Log
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.app.NotificationChannel
@@ -133,7 +134,10 @@ private fun AplicacionRaidsPoGo() {
         if (usuario != null) {
             runCatching {
                 val token = FirebaseMessaging.getInstance().token.await()
-                QueueRepository().registerPushToken(token)
+                val result = QueueRepository().registerPushToken(token)
+                Log.i("RaidsPoGoPush", "Token FCM registrado en el servidor: ${result.status ?: "OK"}")
+            }.onFailure { error ->
+                Log.e("RaidsPoGoPush", "No se pudo registrar el token FCM en el servidor.", error)
             }
         }
     }
