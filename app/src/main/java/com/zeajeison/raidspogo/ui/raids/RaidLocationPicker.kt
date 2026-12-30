@@ -193,7 +193,16 @@ fun RaidLocationPickerDialog(
                             settings.domStorageEnabled = true
                             settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
                             settings.userAgentString = "${settings.userAgentString} RaidsPoGo/1.0.3"
-                            webChromeClient = WebChromeClient()
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
+                                    if (message.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
+                                        Handler(Looper.getMainLooper()).post {
+                                            errorText = "Error del mapa: ${message.message()}"
+                                        }
+                                    }
+                                    return true
+                                }
+                            }
                             webViewClient = WebViewClient()
                             addJavascriptInterface(object {
                                 @JavascriptInterface
@@ -207,6 +216,15 @@ fun RaidLocationPickerDialog(
                                 fun onMapReady() {
                                     Handler(Looper.getMainLooper()).post {
                                         mapReady = true
+                                        errorText = null
+                                    }
+                                }
+
+                                @JavascriptInterface
+                                fun onMapError(message: String) {
+                                    Handler(Looper.getMainLooper()).post {
+                                        mapReady = false
+                                        errorText = "No se pudo cargar el mapa: $message. Comprueba tu conexión e inténtalo de nuevo."
                                     }
                                 }
                             }, "RaidMapBridge")
@@ -289,39 +307,82 @@ private fun mapHtml(latitude: Double, longitude: Double, zoom: Int): String = ""
 <html>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
 html,body,#map{height:100%;width:100%;margin:0;padding:0;background:#dce6ef}
 .leaflet-control-attribution{font-size:10px}
+#map-error{display:none;position:absolute;z-index:1000;left:12px;right:12px;top:12px;padding:10px;border-radius:8px;background:#17233f;color:#fff;font:14px sans-serif}
 </style>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link id="leaflet-css" rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css"
+ onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';">
 </head>
 <body>
 <div id="map"></div>
+<div id="map-error"></div>
 <script>
-const map=L.map('map').setView([$latitude,$longitude],$zoom);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
- maxZoom:19,
- attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-}).addTo(map);
-let marker=null;
-window.setRaidPoint=function(lat,lon,zoom){
- if(marker){marker.setLatLng([lat,lon]);}
- else{
-  marker=L.marker([lat,lon],{draggable:true}).addTo(map);
-  marker.on('dragend',function(e){
-   const p=e.target.getLatLng();
-   RaidMapBridge.onMapPoint(p.lat,p.lng);
-  });
+(function(){
+ const errorBox=document.getElementById('map-error');
+ function showError(message){
+   errorBox.textContent=message;
+   errorBox.style.display='block';
+   try{RaidMapBridge.onMapError(message);}catch(e){}
  }
- map.setView([lat,lon],zoom||map.getZoom());
-};
-if($zoom > 2){window.setRaidPoint($latitude,$longitude,$zoom);}
-map.on('click',function(e){
- window.setRaidPoint(e.latlng.lat,e.latlng.lng,map.getZoom());
- RaidMapBridge.onMapPoint(e.latlng.lat,e.latlng.lng);
-});
-RaidMapBridge.onMapReady();
+ function startMap(){
+   try{
+     if(!window.L){showError('No se pudo iniciar la biblioteca cartográfica.');return;}
+     const map=L.map('map').setView([$latitude,$longitude],$zoom);
+     const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+       maxZoom:19,
+       attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+     }).addTo(map);
+     tiles.on('tileerror',function(){
+       showError('No se pudieron descargar las imágenes de OpenStreetMap.');
+     });
+     tiles.on('tileload',function(){
+       errorBox.style.display='none';
+     });
+     let marker=null;
+     window.setRaidPoint=function(lat,lon,zoom){
+       if(marker){marker.setLatLng([lat,lon]);}
+       else{
+         marker=L.marker([lat,lon],{draggable:true}).addTo(map);
+         marker.on('dragend',function(e){
+           const p=e.target.getLatLng();
+           RaidMapBridge.onMapPoint(p.lat,p.lng);
+         });
+       }
+       map.setView([lat,lon],zoom||map.getZoom());
+     };
+     if($zoom > 2){window.setRaidPoint($latitude,$longitude,$zoom);}
+     map.on('click',function(e){
+       window.setRaidPoint(e.latlng.lat,e.latlng.lng,map.getZoom());
+       RaidMapBridge.onMapPoint(e.latlng.lat,e.latlng.lng);
+     });
+     setTimeout(function(){map.invalidateSize();},250);
+     RaidMapBridge.onMapReady();
+   }catch(e){showError(e.message||'Error desconocido al iniciar el mapa.');}
+ }
+ function loadLeaflet(primary, fallback){
+   const script=document.createElement('script');
+   script.src=primary;
+   script.onload=startMap;
+   script.onerror=function(){
+     if(fallback){
+       const backup=document.createElement('script');
+       backup.src=fallback;
+       backup.onload=startMap;
+       backup.onerror=function(){showError('No se pudo descargar Leaflet desde los servidores disponibles.');};
+       document.head.appendChild(backup);
+     }else{
+       showError('No se pudo descargar Leaflet desde los servidores disponibles.');
+     }
+   };
+   document.head.appendChild(script);
+ }
+ loadLeaflet(
+   'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js',
+   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'
+ );
+})();
 </script>
 </body>
 </html>
