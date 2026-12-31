@@ -35,17 +35,20 @@ class RaidCatalogViewModel(application: Application) : AndroidViewModel(applicat
     val uiState: StateFlow<RaidCatalogUiState> = _uiState.asStateFlow()
 
     init {
-        repository.loadCached()?.let { cached ->
-            publish(cached, offline = true)
+        viewModelScope.launch {
+            val cached = withContext(Dispatchers.IO) {
+                repository.loadCached()
+            }
+            cached?.let { publish(it, offline = true) }
+            refreshCatalog(force = false)
         }
-        refreshCatalog()
     }
 
     fun selectCategory(category: String) {
         _uiState.value = _uiState.value.copy(selectedCategory = category)
     }
 
-    fun refreshCatalog() {
+    fun refreshCatalog(force: Boolean = true) {
         if (_uiState.value.isRefreshing) return
         _uiState.value = _uiState.value.copy(
             isLoading = _uiState.value.bosses.isEmpty(),
@@ -56,7 +59,7 @@ class RaidCatalogViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             try {
                 val catalog = withContext(Dispatchers.IO) {
-                    repository.downloadCatalog()
+                    repository.downloadCatalog(force = force)
                 }
                 publish(catalog, offline = false)
             } catch (error: Exception) {
