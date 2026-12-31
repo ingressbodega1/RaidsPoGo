@@ -255,6 +255,19 @@ function validBossId(value: unknown): value is string {
     !/[\u0000-\u001F\u007F]/.test(value);
 }
 
+function maxAdditionalParticipantsForBossId(bossId: string): number {
+  const parts = bossId.split(":");
+  if (parts.length === 3 && parts[0] === "pokebattler") {
+    const tier = parts[1];
+    const pokemon = parts[2];
+    if (pokemon.endsWith("_GIGANTAMAX")) return 20;
+    if (tier.includes("_MAX") && !tier.endsWith("_FUTURE") && !tier.endsWith("_LEGACY")) {
+      return 3;
+    }
+  }
+  return 10;
+}
+
 async function readBody(request: Request): Promise<Record<string, unknown>> {
   const declaredLength = Number(request.headers.get("content-length") ?? 0);
   if (declaredLength > MAX_BODY_BYTES) {
@@ -564,9 +577,12 @@ export class QueueCoordinator extends DurableObject<Env> {
           break;
         case "host":
           if (!validBossId(body.bossId)) return json({ error: "Jefe Pokémon inválido." }, 400);
+          const maxParticipants = maxAdditionalParticipantsForBossId(body.bossId);
           if (!Number.isInteger(body.requiredParticipants) ||
-              Number(body.requiredParticipants) < 1 || Number(body.requiredParticipants) > 10) {
-            return json({ error: "Debes solicitar entre 1 y 10 participantes adicionales." }, 400);
+              Number(body.requiredParticipants) < 1 || Number(body.requiredParticipants) > maxParticipants) {
+            return json({
+              error: `Esta sala admite entre 1 y ${maxParticipants} participantes adicionales al anfitrión.`,
+            }, 400);
           }
           const weather = typeof body.weather === "string" ? body.weather : "SOLEADO";
           const gymTeam = typeof body.gymTeam === "string" ? body.gymTeam : "NEUTRAL";
