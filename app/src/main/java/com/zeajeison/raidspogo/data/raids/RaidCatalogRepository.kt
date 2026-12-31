@@ -290,8 +290,11 @@ class RaidCatalogRepository(context: Context) {
         }
         val isShadow = tier.contains("SHADOW", ignoreCase = true) ||
             pokemon.contains("SHADOW", ignoreCase = true)
+        // Los tipos corresponden a la forma del jefe; el CP de captura usa la especie base
+        // para Megas, Primales, Gigamax y Pokémon oscuros.
         val combatData = findPokemonData(pokemon, pokemonIndex)
-        val cpRanges = combatData?.takeIf { it.hasStats }?.let {
+        val encounterData = findEncounterPokemonData(pokemon, pokemonIndex) ?: combatData
+        val cpRanges = encounterData?.takeIf { it.hasStats }?.let {
             calculateCpRanges(it, isShadow)
         }
 
@@ -490,6 +493,29 @@ class RaidCatalogRepository(context: Context) {
         }
 
         return candidates.firstNotNullOfOrNull { index[it] }
+    }
+
+    private fun findEncounterPokemonData(
+        pokemon: String,
+        index: Map<String, PokemonCombatData>
+    ): PokemonCombatData? {
+        val upper = pokemon.uppercase(Locale.ROOT)
+        val baseId = listOf(
+            "_GIGANTAMAX",
+            "_MEGA_X",
+            "_MEGA_Y",
+            "_MEGA_Z",
+            "_MEGA_C",
+            "_MEGA",
+            "_PRIMAL",
+            "_SHADOW_FORM",
+            "_SHADOW"
+        ).firstNotNullOfOrNull { suffix ->
+            if (upper.endsWith(suffix)) upper.dropLast(suffix.length) else null
+        } ?: return findPokemonData(pokemon, index)
+
+        return index[normalizePokemonId(baseId)]
+            ?: findPokemonData(pokemon, index)
     }
 
     private fun normalizePokemonId(value: String): String =
