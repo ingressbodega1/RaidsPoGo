@@ -3,6 +3,7 @@ package com.zeajeison.raidspogo.ui.raids
 import android.content.ClipboardManager
 import android.content.Context
 import android.location.Address
+import android.location.Geocoder
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
@@ -107,42 +108,6 @@ fun RaidLocationPickerDialog(
                     color = androidx.compose.ui.graphics.Color(0xFFADB8CA),
                     style = MaterialTheme.typography.bodySmall
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    OutlinedTextField(
-                        value = searchText,
-                        onValueChange = { searchText = it },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        label = { Text("Buscar lugar") }
-                    )
-                    Button(
-                        onClick = {
-                            if (searchText.isBlank()) return@Button
-                            searchBusy = true
-                            errorText = null
-                            scope.launch {
-                                val result = withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        @Suppress("DEPRECATION")
-                                        android.location.Geocoder(context, Locale.getDefault())
-                                            .getFromLocationName(searchText.trim(), 1)
-                                            ?.firstOrNull()
-                                    }.getOrNull()
-                                }
-                                searchBusy = false
-                                if (result != null) {
-                                    updatePoint(result.latitude, result.longitude, true)
-                                } else {
-                                    errorText = "No se encontró ese lugar. Prueba con otro nombre."
-                                }
-                            }
-                        },
-                        enabled = !searchBusy && searchText.isNotBlank()
-                    ) {
-                        if (searchBusy) CircularProgressIndicator()
-                        else Text("Buscar")
-                    }
-                }
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     OutlinedTextField(
                         value = coordinateText,
@@ -330,7 +295,7 @@ html,body,#map{height:100%;width:100%;margin:0;padding:0;background:#dce6ef}
      const tiles=L.tileLayer('https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{
        maxZoom:19,
        subdomains:'abcd',
-       attribution:'&copy; OpenStreetMap contributors &copy; <a href="https://carto.com/attributions">CARTO</a>''
+       attribution:'&copy; OpenStreetMap contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
      }).addTo(map);
      tiles.on('tileerror',function(){
        showError('El proveedor del mapa no responde o limitó las solicitudes.');
