@@ -98,8 +98,8 @@ class RaidCatalogRepository(context: Context) {
         private const val CACHE_POKEMON_FETCHED_AT = "pokebattler_pokemon_fetched_at"
 
         // Rotación: consultar con frecuencia moderada. Pokédex: datos mucho más estables.
-        private const val RAID_CACHE_TTL_MS = 5L * 60L * 1000L
-        private const val POKEMON_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
+        private const val RAID_CACHE_TTL_MS = 15L * 60L * 1000L
+        private const val POKEMON_CACHE_TTL_MS = 7L * 24L * 60L * 60L * 1000L
 
         private const val CONNECT_TIMEOUT = 15000
         private const val READ_TIMEOUT = 30000
@@ -442,7 +442,7 @@ class RaidCatalogRepository(context: Context) {
         fun addType(candidate: String?) {
             val normalized = candidate
                 ?.trim()
-                ?.removePrefix("POKEMON_TYPE_")
+                ?.replaceFirst(Regex("^POKEMON_TYPE_", RegexOption.IGNORE_CASE), "")
                 ?.takeIf { it.isNotBlank() }
                 ?: return
             found += normalized.lowercase(Locale.ROOT)
