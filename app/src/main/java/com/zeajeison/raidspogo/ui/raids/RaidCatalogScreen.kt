@@ -583,7 +583,14 @@ private fun QueueCardControls(
                             Text("📍 Ubicación", fontSize = 12.sp, maxLines = 1)
                         }
                         val locationSummary = if (selectedLocationLatitude != null && selectedLocationLongitude != null) {
-                            "${String.format(Locale.US, "%.6f, %.6f", selectedLocationLatitude, selectedLocationLongitude)} · ${selectedLocationCity.orEmpty()}, ${selectedLocationCountry.orEmpty()}"
+                            buildString {
+                                append(String.format(Locale.US, "%.6f, %.6f", selectedLocationLatitude, selectedLocationLongitude))
+                                val place = listOfNotNull(
+                                    selectedLocationCity?.takeIf { it.isNotBlank() },
+                                    selectedLocationCountry?.takeIf { it.isNotBlank() }
+                                ).joinToString(", ")
+                                if (place.isNotBlank()) append(" · ").append(place)
+                            }
                         } else "Sin ubicación seleccionada"
                         Text(locationSummary, modifier = Modifier.weight(1f),
                             color = if (selectedLocationLatitude != null) Color(0xFFB9D7F5) else Color(0xFFADB8CA),

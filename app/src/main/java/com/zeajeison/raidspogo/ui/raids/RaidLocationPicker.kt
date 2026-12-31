@@ -238,11 +238,8 @@ fun RaidLocationPickerDialog(
                                 val city = address?.let(::cityName).orEmpty()
                                 val country = address?.countryName.orEmpty()
                                 confirmBusy = false
-                                if (city.isBlank() || country.isBlank()) {
-                                    errorText = "No fue posible identificar la ciudad y el país de ese punto. Selecciona otro lugar o busca por nombre."
-                                } else {
-                                    onConfirm(latitude, longitude, city, country)
-                                }
+                                // Las coordenadas son la ubicación principal; la geocodificación es complementaria.
+                                onConfirm(latitude, longitude, city, country)
                             }
                         },
                         modifier = Modifier.weight(1f),
@@ -292,10 +289,9 @@ html,body,#map{height:100%;width:100%;margin:0;padding:0;background:#dce6ef}
    try{
      if(!window.L){showError('No se pudo iniciar la biblioteca cartográfica.');return;}
      const map=L.map('map').setView([$latitude,$longitude],$zoom);
-     const tiles=L.tileLayer('https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{
+     const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
        maxZoom:19,
-       subdomains:'abcd',
-       attribution:'&copy; OpenStreetMap contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
+       attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
      }).addTo(map);
      tiles.on('tileerror',function(){
        showError('El proveedor del mapa no responde o limitó las solicitudes.');
