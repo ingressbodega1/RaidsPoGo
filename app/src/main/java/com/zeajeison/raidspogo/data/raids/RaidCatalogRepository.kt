@@ -302,7 +302,7 @@ class RaidCatalogRepository(context: Context) {
             id = "pokebattler:$tier:$pokemon",
             name = pokemon,
             category = categoryFor(tier, isGigantamax, isDynamax),
-            types = combatData?.types.orEmpty(),
+            types = combatData?.types?.takeIf { it.isNotEmpty() } ?: encounterData?.types.orEmpty(),
             normalMinCp = cpRanges?.normalMin,
             normalMaxCp = cpRanges?.normalMax,
             boostedMinCp = cpRanges?.boostedMin,
