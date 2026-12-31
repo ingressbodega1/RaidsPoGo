@@ -212,6 +212,7 @@ class RaidCatalogRepository(context: Context) {
     }
 
     private fun isInactiveTier(tier: String): Boolean =
-        tier.endsWith("_FUTURE", ignoreCase = true) ||
+        tier.equals("RAID_LEVEL_UNSET", ignoreCase = true) ||
+            tier.endsWith("_FUTURE", ignoreCase = true) ||
             tier.endsWith("_LEGACY", ignoreCase = true)
 }
