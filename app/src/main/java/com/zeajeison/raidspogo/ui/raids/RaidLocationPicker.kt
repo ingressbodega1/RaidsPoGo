@@ -106,6 +106,7 @@ fun RaidLocationPickerDialog(
     var mapReady by remember { mutableStateOf(false) }
     var mapView by remember { mutableStateOf<MapView?>(null) }
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
+    var pendingMapTarget by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
     fun updatePoint(latitude: Double, longitude: Double, moveMap: Boolean) {
@@ -127,6 +128,8 @@ fun RaidLocationPickerDialog(
                 map.animateCamera(
                     CameraUpdateFactory.newLatLngZoom(LatLng(latitude, longitude), 15.0)
                 )
+            } else {
+                pendingMapTarget = latitude to longitude
             }
         }
     }
@@ -257,22 +260,32 @@ fun RaidLocationPickerDialog(
                                     mapReady = true
                                     errorText = null
 
-                                    val startLatitude = selectedLatitude
-                                        ?.takeIf { it.isFinite() } ?: 4.7110
-                                    val startLongitude = selectedLongitude
-                                        ?.takeIf { it.isFinite() } ?: -74.0721
+                                    val pendingTarget = pendingMapTarget
+                                    val startLatitude = pendingTarget?.first
+                                        ?: initialLatitude?.takeIf { it.isFinite() }
+                                        ?: 4.7110
+                                    val startLongitude = pendingTarget?.second
+                                        ?: initialLongitude?.takeIf { it.isFinite() }
+                                        ?: -74.0721
                                     val startZoom = if (
-                                        selectedLatitude != null && selectedLongitude != null
+                                        pendingTarget != null ||
+                                        (initialLatitude != null && initialLongitude != null)
                                     ) 15.0 else 5.5
+                                    pendingMapTarget = null
 
                                     map.cameraPosition = CameraPosition.Builder()
                                         .target(LatLng(startLatitude, startLongitude))
                                         .zoom(startZoom)
                                         .build()
 
+                                    var ignoreInitialCameraIdle = true
                                     map.addOnCameraIdleListener {
-                                        val center = map.cameraPosition.target
-                                        updatePoint(center.latitude, center.longitude, false)
+                                        if (ignoreInitialCameraIdle) {
+                                            ignoreInitialCameraIdle = false
+                                        } else {
+                                            val center = map.cameraPosition.target
+                                            updatePoint(center.latitude, center.longitude, false)
+                                        }
                                     }
                                 }
                             }
