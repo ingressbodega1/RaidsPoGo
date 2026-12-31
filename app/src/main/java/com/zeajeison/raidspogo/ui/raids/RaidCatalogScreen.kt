@@ -332,8 +332,12 @@ private fun RaidBossCard(
                 if (boss.shinyAvailable) Text("✨", fontSize = (20f * fontScale).sp)
             }
             Text(
-                if (boss.isSuperMega) "Super Mega · Evento especial"
-                else categoryLabel(boss.category),
+                when {
+                    boss.isSuperMega -> "Super Mega · Evento especial"
+                    boss.raidKind == "GIGANTAMAX" -> "Combate Gigamax"
+                    boss.raidKind == "DYNAMAX" -> "Combate Dynamax"
+                    else -> categoryLabel(boss.category)
+                },
                 color = if (boss.isSuperMega) RaidGreen else RaidBlue,
                 fontSize = (15f * fontScale).sp,
                 fontWeight = FontWeight.Bold
@@ -354,19 +358,27 @@ private fun RaidBossCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Text(
-                        "Tipo: ${boss.types.joinToString(" / ") { pokemonTypeSpanish(it) }.ifBlank { "—" }}",
-                        color = RaidMuted,
-                        fontSize = (14f * fontScale).sp
-                    )
-                    Text(
-                        "Potenciado: ${weather.joinToString(" · ").ifBlank { "—" }}",
-                        color = RaidGreen,
-                        fontSize = (14f * fontScale).sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text("PC: $cp", color = RaidMuted, fontSize = (14f * fontScale).sp)
-                    Text("PC con clima: $boosted", color = RaidMuted, fontSize = (14f * fontScale).sp)
+                    if (boss.types.isNotEmpty()) {
+                        Text(
+                            "Tipo: ${boss.types.joinToString(" / ") { pokemonTypeSpanish(it) }}",
+                            color = RaidMuted,
+                            fontSize = (14f * fontScale).sp
+                        )
+                    }
+                    if (weather.isNotEmpty()) {
+                        Text(
+                            "Potenciado: ${weather.joinToString(" · ")}",
+                            color = RaidGreen,
+                            fontSize = (14f * fontScale).sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    if (boss.normalMinCp != null && boss.normalMaxCp != null) {
+                        Text("PC: $cp", color = RaidMuted, fontSize = (14f * fontScale).sp)
+                    }
+                    if (boss.boostedMinCp != null && boss.boostedMaxCp != null) {
+                        Text("PC con clima: $boosted", color = RaidMuted, fontSize = (14f * fontScale).sp)
+                    }
                 }
                 if (pokemonBitmap != null) {
                     Image(
@@ -430,7 +442,9 @@ private fun QueueCardControls(
     val sessionTicket = state.pendingSessionTicketFor(boss.id)
     val globalActiveTicket = state.globalActiveTicket()
     var showHostDialog by remember(boss.id) { mutableStateOf(false) }
-    var requestedParticipants by remember(boss.id) { mutableIntStateOf(5) }
+    var requestedParticipants by remember(boss.id) {
+        mutableIntStateOf(minOf(5, boss.maxAdditionalParticipants))
+    }
     var selectedWeather by remember(boss.id) { mutableStateOf("SOLEADO") }
     var selectedGymTeam by remember(boss.id) { mutableStateOf("INSTINCT") }
     var showLocationPicker by remember(boss.id) { mutableStateOf(false) }
@@ -508,11 +522,16 @@ private fun QueueCardControls(
                                 fontWeight = FontWeight.Bold
                             )
                             TextButton(
-                                onClick = { if (requestedParticipants < 10) requestedParticipants++ },
-                                enabled = requestedParticipants < 10
+                                onClick = { if (requestedParticipants < boss.maxAdditionalParticipants) requestedParticipants++ },
+                                enabled = requestedParticipants < boss.maxAdditionalParticipants
                             ) { Text("+", color = Color(0xFFE4ECFF), fontSize = 30.sp) }
                         }
                     }
+                    Text(
+                        "Máximo: ${boss.maxAdditionalParticipants} participantes adicionales + anfitrión (${boss.maxAdditionalParticipants + 1} en total)",
+                        color = Color(0xFFB9D7F5),
+                        fontSize = 12.sp
+                    )
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("☀️", fontSize = 24.sp)
@@ -1250,6 +1269,8 @@ private fun categoryLabel(value: String): String = when (value) {
     "5-Star Raids" -> "5 estrellas"
     "Mega Raids" -> "Mega"
     "Super Mega" -> "Super Mega"
+    "Ultrabestias" -> "Ultrabestias"
+    "Élite" -> "Élite"
     else -> value
 }
 
@@ -1268,6 +1289,13 @@ private fun formatUpdatedAt(value: String): String {
 
 fun pokemonNameSpanish(value: String): String {
     val normalized = value.trim()
+        .removeSuffix("_GIGANTAMAX")
+        .removeSuffix("_DYNAMAX")
+        .replace('_', ' ')
+        .lowercase(Locale.ROOT)
+        .split(' ')
+        .filter { it.isNotBlank() }
+        .joinToString(" ") { word -> word.replaceFirstChar { it.uppercase(Locale.ROOT) } }
     val localized = mapOf(
         "Type: Null" to "Código Cero",
         "Great Tusk" to "Colmilargo",

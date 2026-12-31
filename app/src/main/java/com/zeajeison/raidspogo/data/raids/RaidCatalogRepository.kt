@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
 
 data class RaidBoss(
     val id: String,
@@ -20,24 +21,39 @@ data class RaidBoss(
     val isSuperMega: Boolean = false,
     val eventTitle: String? = null,
     val eventStart: String? = null,
-    val eventEnd: String? = null
-)
+    val eventEnd: String? = null,
+    val raidKind: String = "RAID",
+    val sourceTier: String? = null
+) {
+    val maxAdditionalParticipants: Int
+        get() = when (raidKind) {
+            "DYNAMAX" -> 3
+            "GIGANTAMAX" -> 20
+            else -> 10
+        }
+}
 
 data class RaidCatalog(
     val bosses: List<RaidBoss>,
     val updatedAt: String?,
     val dataChanged: Boolean = false,
-    val source: String = "Leak Duck"
+    val source: String = "Pokebattler"
 )
 
-/** Orden descendente de dificultad/nivel de las incursiones. */
-internal fun raidCategoryOrder(category: String): Int = when (category.trim().lowercase()) {
-    "super mega" -> 0
-    "5-star raids" -> 1
-    "mega raids" -> 2
-    "3-star raids" -> 3
-    "1-star raids" -> 4
-    else -> 5
+/** Ordena primero Gigamax, Dynamax y luego los niveles normales de mayor a menor. */
+internal fun raidCategoryOrder(category: String): Int = when {
+    category.startsWith("Gigamax", ignoreCase = true) -> 0
+    category.startsWith("Dynamax", ignoreCase = true) -> 1
+    category.startsWith("Mega", ignoreCase = true) -> 2
+    category.contains("Nivel 6", ignoreCase = true) -> 3
+    category.contains("Nivel 5", ignoreCase = true) -> 4
+    category.contains("Nivel 4", ignoreCase = true) -> 5
+    category.contains("Nivel 3", ignoreCase = true) -> 6
+    category.contains("Nivel 2", ignoreCase = true) -> 7
+    category.contains("Nivel 1", ignoreCase = true) -> 8
+    category.contains("Ultrabestias", ignoreCase = true) -> 9
+    category.contains("Élite", ignoreCase = true) -> 10
+    else -> 11
 }
 
 class RaidCatalogRepository(context: Context) {
@@ -45,26 +61,18 @@ class RaidCatalogRepository(context: Context) {
         .getSharedPreferences("raid_catalog_cache", Context.MODE_PRIVATE)
 
     companion object {
-        private const val RAID_URL =
-            "https://raw.githubusercontent.com/pokelitee/leak-duck/data/raid_bosses.json"
-        private const val EVENTS_URL =
-            "https://raw.githubusercontent.com/pokelitee/leak-duck/data/events.json"
-        private const val MANIFEST_URL =
-            "https://raw.githubusercontent.com/pokelitee/leak-duck/data/manifest.json"
-        private const val CACHE_RAIDS = "raid_bosses_json"
-        private const val CACHE_EVENTS = "raid_events_json"
-        private const val CACHE_UPDATED = "catalog_updated_at"
-        private const val CONNECT_TIMEOUT = 12000
-        private const val READ_TIMEOUT = 18000
+        private const val RAID_URL = "https://fight.pokebattler.com/raids"
+        private const val CACHE_JSON = "pokebattler_raids_json"
+        private const val CACHE_UPDATED = "pokebattler_catalog_updated_at"
+        private const val CONNECT_TIMEOUT = 15000
+        private const val READ_TIMEOUT = 25000
     }
 
     fun loadCached(): RaidCatalog? {
-        val raidsJson = preferences.getString(CACHE_RAIDS, null) ?: return null
+        val cached = preferences.getString(CACHE_JSON, null) ?: return null
         return runCatching {
-            val eventsJson = preferences.getString(CACHE_EVENTS, null).orEmpty()
             parseCatalog(
-                raidsJson,
-                eventsJson,
+                cached,
                 preferences.getString(CACHE_UPDATED, null),
                 dataChanged = false
             )
@@ -72,42 +80,17 @@ class RaidCatalogRepository(context: Context) {
     }
 
     fun downloadCatalog(): RaidCatalog {
-        val manifestText = download(MANIFEST_URL)
-        val manifest = JSONObject(manifestText)
-        val files = manifest.optJSONObject("files")
-        val raidHash = files?.optJSONObject("raid_bosses.json")?.optString("sha256")
-        val eventsHash = files?.optJSONObject("events.json")?.optString("sha256")
-        val cachedRaidText = preferences.getString(CACHE_RAIDS, null)
-        val cachedEventsText = preferences.getString(CACHE_EVENTS, null)
-        val currentRaidHash = preferences.getString("raid_hash", null)
-        val currentEventsHash = preferences.getString("events_hash", null)
-
-        val raidsText = if (raidHash != null && raidHash == currentRaidHash) {
-            preferences.getString(CACHE_RAIDS, null) ?: download(RAID_URL)
-        } else {
-            download(RAID_URL)
-        }
-        val eventsText = if (eventsHash != null && eventsHash == currentEventsHash) {
-            preferences.getString(CACHE_EVENTS, null) ?: download(EVENTS_URL)
-        } else {
-            download(EVENTS_URL)
-        }
-
-        val dataChanged = raidsText != cachedRaidText || eventsText != cachedEventsText
-        val updatedAt = listOf(
-            files?.optJSONObject("raid_bosses.json")?.optString("updated_at"),
-            files?.optJSONObject("events.json")?.optString("updated_at")
-        ).filterNotNull().filter { it.isNotBlank() }.maxOrNull()
-        val catalog = parseCatalog(raidsText, eventsText, updatedAt, dataChanged)
-
+        val jsonText = download(RAID_URL)
+        val updatedAt = Instant.now().toString()
+        val catalog = parseCatalog(
+            jsonText,
+            updatedAt,
+            dataChanged = jsonText != preferences.getString(CACHE_JSON, null)
+        )
         preferences.edit()
-            .putString(CACHE_RAIDS, raidsText)
-            .putString(CACHE_EVENTS, eventsText)
+            .putString(CACHE_JSON, jsonText)
             .putString(CACHE_UPDATED, updatedAt)
-            .putString("raid_hash", raidHash)
-            .putString("events_hash", eventsHash)
             .apply()
-
         return catalog
     }
 
@@ -122,7 +105,7 @@ class RaidCatalogRepository(context: Context) {
         try {
             val status = connection.responseCode
             if (status !in 200..299) {
-                throw IllegalStateException("El servidor respondió HTTP $status")
+                throw IllegalStateException("Pokebattler respondió HTTP $status")
             }
             return connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
@@ -131,47 +114,52 @@ class RaidCatalogRepository(context: Context) {
     }
 
     private fun parseCatalog(
-        raidsText: String,
-        eventsText: String,
+        jsonText: String,
         updatedAt: String?,
         dataChanged: Boolean
     ): RaidCatalog {
+        val root = JSONObject(jsonText)
+        val tiers = root.optJSONArray("tiers")
+            ?: throw IllegalStateException("La respuesta de Pokebattler no contiene tiers.")
+        val now = System.currentTimeMillis()
         val bosses = mutableListOf<RaidBoss>()
-        val raidsRoot = JSONObject(raidsText)
-        val keys = raidsRoot.keys()
-        while (keys.hasNext()) {
-            val category = keys.next()
-            val items = raidsRoot.optJSONArray(category) ?: continue
-            for (index in 0 until items.length()) {
-                val item = items.optJSONObject(index) ?: continue
-                val name = item.optString("name").takeIf { it.isNotBlank() } ?: continue
-                val cp = item.optJSONObject("cp_range")
-                val boosted = item.optJSONObject("boosted_cp_range")
-                val typesArray = item.optJSONArray("types")
-                val types = buildList {
-                    if (typesArray != null) {
-                        for (i in 0 until typesArray.length()) {
-                            typesArray.optString(i).takeIf { it.isNotBlank() }?.let(::add)
-                        }
-                    }
-                }
-                bosses += RaidBoss(
-                    id = "raid:$category:$name",
-                    name = name,
-                    category = category,
-                    types = types,
-                    normalMinCp = cp?.optIntOrNull("min"),
-                    normalMaxCp = cp?.optIntOrNull("max"),
-                    boostedMinCp = boosted?.optIntOrNull("min"),
-                    boostedMaxCp = boosted?.optIntOrNull("max"),
-                    shinyAvailable = item.optBoolean("shiny_available", false),
-                    isShadow = item.optBoolean("is_shadow", false)
+
+        for (index in 0 until tiers.length()) {
+            val tierObject = tiers.optJSONObject(index) ?: continue
+            val tier = tierObject.optString("tier").takeIf { it.isNotBlank() } ?: continue
+            if (isInactiveTier(tier)) continue
+            val raids = tierObject.optJSONArray("raids") ?: continue
+            for (raidIndex in 0 until raids.length()) {
+                val raid = raids.optJSONObject(raidIndex) ?: continue
+                val pokemon = raid.optString("pokemon")
+                    .ifBlank { raid.optString("pokemonId") }
+                    .takeIf { it.isNotBlank() } ?: continue
+                bosses += createBoss(
+                    tier = tier,
+                    pokemon = pokemon,
+                    shiny = raid.optBoolean("shiny", false)
                 )
             }
         }
 
-        val eventBosses = parseActiveSuperMegaEvents(eventsText, System.currentTimeMillis())
-        val unique = (bosses + eventBosses).distinctBy { it.id }
+        // breakingNews aporta los jefes vinculados a eventos y sus ventanas reales de actividad.
+        val breakingNews = root.optJSONArray("breakingNews") ?: JSONArray()
+        for (index in 0 until breakingNews.length()) {
+            val event = breakingNews.optJSONObject(index) ?: continue
+            val tier = event.optString("tier").takeIf { it.isNotBlank() } ?: continue
+            if (isInactiveTier(tier)) continue
+            val start = event.optLong("startDate", 0L)
+            val end = event.optLong("endDate", 0L)
+            if (start <= 0L || end <= 0L || now < start || now > end) continue
+            val pokemon = event.optString("pokemon").takeIf { it.isNotBlank() } ?: continue
+            bosses += createBoss(
+                tier = tier,
+                pokemon = pokemon,
+                shiny = event.optBoolean("shiny", false)
+            )
+        }
+
+        val unique = bosses.distinctBy { it.id }
         return RaidCatalog(
             bosses = unique.sortedWith(
                 compareBy<RaidBoss> { raidCategoryOrder(it.category) }
@@ -182,86 +170,48 @@ class RaidCatalogRepository(context: Context) {
         )
     }
 
-    private fun parseActiveSuperMegaEvents(
-        eventsText: String,
-        nowMillis: Long
-    ): List<RaidBoss> {
-        val result = mutableListOf<RaidBoss>()
-        collectActiveSuperMegaEvents(JSONObject(eventsText), result, nowMillis)
-        return result
-    }
-
-    private fun collectActiveSuperMegaEvents(
-        value: Any?,
-        result: MutableList<RaidBoss>,
-        nowMillis: Long
-    ) {
-        when (value) {
-            is JSONArray -> {
-                for (index in 0 until value.length()) {
-                    collectActiveSuperMegaEvents(value.opt(index), result, nowMillis)
-                }
-            }
-            is JSONObject -> {
-                val title = value.optString("title")
-                if (title.contains("super mega", ignoreCase = true)) {
-                    val startText = value.optString("start_time").takeIf { it.isNotBlank() }
-                    val endText = value.optString("end_time").takeIf { it.isNotBlank() }
-                    val localTime = value.optBoolean("is_local_time", false)
-                    val startMillis = startText?.let { parseEventTime(it, localTime) }
-                    val endMillis = endText?.let { parseEventTime(it, localTime) }
-                    val active = startMillis != null && endMillis != null &&
-                        nowMillis >= startMillis && nowMillis <= endMillis
-
-                    if (active) {
-                        val raids = value.optJSONObject("details")?.optJSONArray("raids")
-                        if (raids != null) {
-                            for (index in 0 until raids.length()) {
-                                val raid = raids.optJSONObject(index) ?: continue
-                                val name = raid.optString("name").takeIf { it.isNotBlank() } ?: continue
-                                result += RaidBoss(
-                                    id = "supermega:$title:$name",
-                                    name = name,
-                                    category = "Super Mega",
-                                    types = emptyList(),
-                                    normalMinCp = null,
-                                    normalMaxCp = null,
-                                    boostedMinCp = null,
-                                    boostedMaxCp = null,
-                                    shinyAvailable = raid.optBoolean("shiny_available", false),
-                                    isShadow = false,
-                                    isSuperMega = true,
-                                    eventTitle = title,
-                                    eventStart = startText,
-                                    eventEnd = endText
-                                )
-                            }
-                        }
-                    }
-                }
-                val keys = value.keys()
-                while (keys.hasNext()) {
-                    collectActiveSuperMegaEvents(value.opt(keys.next()), result, nowMillis)
-                }
-            }
+    private fun createBoss(tier: String, pokemon: String, shiny: Boolean): RaidBoss {
+        val isGigantamax = pokemon.endsWith("_GIGANTAMAX", ignoreCase = true)
+        val isDynamax = tier.contains("_MAX", ignoreCase = true) && !isGigantamax
+        val kind = when {
+            isGigantamax -> "GIGANTAMAX"
+            isDynamax -> "DYNAMAX"
+            else -> "RAID"
         }
+        return RaidBoss(
+            id = "pokebattler:$tier:$pokemon",
+            name = pokemon,
+            category = categoryFor(tier, isGigantamax, isDynamax),
+            types = emptyList(),
+            normalMinCp = null,
+            normalMaxCp = null,
+            boostedMinCp = null,
+            boostedMaxCp = null,
+            shinyAvailable = shiny,
+            isShadow = tier.contains("SHADOW", ignoreCase = true) ||
+                pokemon.contains("SHADOW", ignoreCase = true),
+            raidKind = kind,
+            sourceTier = tier
+        )
     }
 
-    private fun parseEventTime(value: String, isLocalTime: Boolean): Long? {
-        return try {
-            java.time.Instant.parse(value).toEpochMilli()
-        } catch (_: java.time.format.DateTimeParseException) {
-            try {
-                val dateTime = java.time.LocalDateTime.parse(value)
-                val zone = if (isLocalTime) java.time.ZoneId.systemDefault()
-                    else java.time.ZoneOffset.UTC
-                dateTime.atZone(zone).toInstant().toEpochMilli()
-            } catch (_: java.time.format.DateTimeParseException) {
-                null
-            }
-        }
+    private fun categoryFor(tier: String, isGigantamax: Boolean, isDynamax: Boolean): String {
+        if (isGigantamax) return "Gigamax"
+        val level = tier.removePrefix("RAID_LEVEL_")
+            .substringBefore("_MAX")
+            .replace('_', '/')
+        if (isDynamax) return "Dynamax · Nivel $level"
+        if (tier.contains("MEGA", ignoreCase = true)) return "Mega"
+        if (tier.contains("ULTRA_BEAST", ignoreCase = true)) return "Ultrabestias"
+        if (tier.contains("ELITE", ignoreCase = true)) return "Élite"
+        val shadow = tier.contains("SHADOW", ignoreCase = true)
+        val normalLevel = tier.removePrefix("RAID_LEVEL_")
+            .substringBefore("_SHADOW")
+            .replace('_', '/')
+        return (if (shadow) "Oscuras · " else "") + "Nivel $normalLevel"
     }
 
-    private fun JSONObject.optIntOrNull(key: String): Int? =
-        if (has(key) && !isNull(key)) optInt(key) else null
+    private fun isInactiveTier(tier: String): Boolean =
+        tier.endsWith("_FUTURE", ignoreCase = true) ||
+            tier.endsWith("_LEGACY", ignoreCase = true)
 }
