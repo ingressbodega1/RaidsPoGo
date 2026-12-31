@@ -278,14 +278,17 @@ fun RaidLocationPickerDialog(
                                         .zoom(startZoom)
                                         .build()
 
-                                    var ignoreInitialCameraIdle = true
+                                    var cameraMovedByUser = false
+                                    map.addOnCameraMoveStartedListener { reason ->
+                                        cameraMovedByUser =
+                                            reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE
+                                    }
                                     map.addOnCameraIdleListener {
-                                        if (ignoreInitialCameraIdle) {
-                                            ignoreInitialCameraIdle = false
-                                        } else {
+                                        if (cameraMovedByUser) {
                                             val center = map.cameraPosition.target
                                             updatePoint(center.latitude, center.longitude, false)
                                         }
+                                        cameraMovedByUser = false
                                     }
                                 }
                             }
