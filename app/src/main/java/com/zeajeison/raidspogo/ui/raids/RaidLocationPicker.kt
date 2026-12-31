@@ -285,8 +285,9 @@ fun RaidLocationPickerDialog(
                                     }
                                     map.addOnCameraIdleListener {
                                         if (cameraMovedByUser) {
-                                            val center = map.cameraPosition.target
-                                            updatePoint(center.latitude, center.longitude, false)
+                                            map.cameraPosition.target?.let { center ->
+                                                updatePoint(center.latitude, center.longitude, false)
+                                            }
                                         }
                                         cameraMovedByUser = false
                                     }
