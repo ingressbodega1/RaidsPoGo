@@ -594,7 +594,7 @@ export class QueueCoordinator extends DurableObject<Env> {
           const locationCountry = typeof body.locationCountry === "string" ? body.locationCountry.trim() : "";
           if (hasLatitude !== hasLongitude ||
               (hasLatitude && (locationLatitude! < -90 || locationLatitude! > 90 || locationLongitude! < -180 || locationLongitude! > 180)) ||
-              (hasLatitude && (!locationCity || locationCity.length > 120 || !locationCountry || locationCountry.length > 120)) ||
+              (hasLatitude && (locationCity.length > 120 || locationCountry.length > 120)) ||
               (!hasLatitude && (locationCity.length > 0 || locationCountry.length > 0))) {
             return json({ error: "La ubicación de la incursión no es válida." }, 400);
           }
