@@ -92,7 +92,7 @@ dependencies {
     implementation(libs.firebase.messaging)
     implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.okhttp)
-    implementation("org.maplibre.gl:android-sdk:11.11.0")
+    implementation("org.maplibre.gl:android-sdk-opengl:13.9.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
 
     debugImplementation(libs.androidx.compose.ui.tooling)
