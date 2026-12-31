@@ -3,7 +3,6 @@ package com.zeajeison.raidspogo.ui.raids
 import android.content.ClipboardManager
 import android.content.Context
 import android.location.Address
-import android.location.Geocoder
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
@@ -56,10 +55,8 @@ fun RaidLocationPickerDialog(
             else ""
         )
     }
-    var searchText by remember { mutableStateOf("") }
     var selectedLatitude by remember { mutableStateOf(initialLatitude) }
     var selectedLongitude by remember { mutableStateOf(initialLongitude) }
-    var searchBusy by remember { mutableStateOf(false) }
     var confirmBusy by remember { mutableStateOf(false) }
     var mapReady by remember { mutableStateOf(false) }
     var mapWebView by remember { mutableStateOf<WebView?>(null) }
@@ -106,7 +103,7 @@ fun RaidLocationPickerDialog(
                     style = MaterialTheme.typography.titleLarge
                 )
                 Text(
-                    "Busca una ciudad o dirección, mueve el mapa o pega las coordenadas GPS.",
+                    "Mueve el mapa y toca el punto deseado, o pega las coordenadas.",
                     color = androidx.compose.ui.graphics.Color(0xFFADB8CA),
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -127,7 +124,7 @@ fun RaidLocationPickerDialog(
                                 val result = withContext(Dispatchers.IO) {
                                     runCatching {
                                         @Suppress("DEPRECATION")
-                                        Geocoder(context, Locale.getDefault())
+                                        android.location.Geocoder(context, Locale.getDefault())
                                             .getFromLocationName(searchText.trim(), 1)
                                             ?.firstOrNull()
                                     }.getOrNull()
@@ -330,12 +327,13 @@ html,body,#map{height:100%;width:100%;margin:0;padding:0;background:#dce6ef}
    try{
      if(!window.L){showError('No se pudo iniciar la biblioteca cartográfica.');return;}
      const map=L.map('map').setView([$latitude,$longitude],$zoom);
-     const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
+     const tiles=L.tileLayer('https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{
        maxZoom:19,
-       attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+       subdomains:'abcd',
+       attribution:'&copy; OpenStreetMap contributors &copy; <a href="https://carto.com/attributions">CARTO</a>''
      }).addTo(map);
      tiles.on('tileerror',function(){
-       showError('No se pudieron descargar las imágenes de OpenStreetMap.');
+       showError('El proveedor del mapa no responde o limitó las solicitudes.');
      });
      tiles.on('tileload',function(){
        errorBox.style.display='none';

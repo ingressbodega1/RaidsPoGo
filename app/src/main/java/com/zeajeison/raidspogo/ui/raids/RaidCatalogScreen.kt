@@ -549,15 +549,24 @@ private fun QueueCardControls(
                         }
                     }
 
-                    OutlinedButton(
-                        onClick = { showLocationPicker = true },
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            if (selectedLocationLatitude != null && selectedLocationLongitude != null)
-                                "📍 ${selectedLocationCity.orEmpty()}, ${selectedLocationCountry.orEmpty()}"
-                            else "📍 Seleccionar ubicación en el mapa"
-                        )
+                        OutlinedButton(
+                            onClick = { showLocationPicker = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                            modifier = Modifier.heightIn(min = 36.dp)
+                        ) {
+                            Text("📍 Ubicación", fontSize = 12.sp, maxLines = 1)
+                        }
+                        val locationSummary = if (selectedLocationLatitude != null && selectedLocationLongitude != null) {
+                            "${String.format(Locale.US, "%.6f, %.6f", selectedLocationLatitude, selectedLocationLongitude)} · ${selectedLocationCity.orEmpty()}, ${selectedLocationCountry.orEmpty()}"
+                        } else "Sin ubicación seleccionada"
+                        Text(locationSummary, modifier = Modifier.weight(1f),
+                            color = if (selectedLocationLatitude != null) Color(0xFFB9D7F5) else Color(0xFFADB8CA),
+                            fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     if (selectedLocationLatitude != null && selectedLocationLongitude != null) {
                         TextButton(

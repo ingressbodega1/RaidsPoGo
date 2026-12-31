@@ -69,6 +69,7 @@ class QueueViewModel(
     private var disposed = false
     private var started = false
     private var connectionGeneration = 0
+    private var reconnectAttempts = 0
     private val profileRepository = TrainerProfileRepository()
     private val profileListeners = mutableMapOf<String, ListenerRegistration>()
 
@@ -252,7 +253,7 @@ class QueueViewModel(
             when (event) {
                 is QueueSocketEvent.Connection -> {
                     _uiState.value = _uiState.value.copy(isConnected = event.connected)
-                    if (!event.connected) scheduleReconnect()
+                    if (event.connected) reconnectAttempts = 0 else scheduleReconnect()
                 }
                 is QueueSocketEvent.Snapshot -> {
                     _uiState.value = _uiState.value.copy(
@@ -340,8 +341,11 @@ class QueueViewModel(
 
     private fun scheduleReconnect() {
         if (disposed || !started || reconnectJob?.isActive == true) return
+        reconnectAttempts = (reconnectAttempts + 1).coerceAtMost(6)
+        val waitSeconds = (5L shl (reconnectAttempts - 1)).coerceAtMost(120L)
         reconnectJob = viewModelScope.launch {
-            delay(5_000)
+            delay(waitSeconds * 1_000L)
+            reconnectJob = null
             if (!disposed && started && !_uiState.value.isConnected) connectSocket()
         }
     }
