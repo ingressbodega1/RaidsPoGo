@@ -231,6 +231,8 @@ class QueueViewModel(
     private fun connectSocket() {
         if (disposed || !started || connectJob?.isActive == true) return
         val generation = ++connectionGeneration
+        repository.disconnect(socket)
+        socket = null
         connectJob = viewModelScope.launch {
             try {
                 val token = repository.firebaseToken()
