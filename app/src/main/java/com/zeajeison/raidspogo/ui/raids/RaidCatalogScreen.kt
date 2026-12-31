@@ -148,9 +148,14 @@ fun RaidCatalogScreen(
                     color = RaidMuted,
                     style = MaterialTheme.typography.bodySmall
                 )
+                Text(
+                    "Datos de rotación, tipos y estadísticas: Pokebattler.com",
+                    color = RaidMuted,
+                    style = MaterialTheme.typography.labelSmall
+                )
             }
             OutlinedButton(
-                onClick = catalogViewModel::refreshCatalog,
+                onClick = { catalogViewModel.refreshCatalog(force = true) },
                 enabled = !state.isRefreshing
             ) {
                 if (state.isRefreshing) {
@@ -541,7 +546,7 @@ private fun QueueCardControls(
 
                     val weatherOptions = listOf(
                         Triple("SOLEADO", "☀️", "Soleado"),
-                        Triple("PARCIAL_NUBLADO", "🌤️", "Parcialmente nublado"),
+                        Triple("PARCIAL_NUBLADO", "🌤️", "Parcial nublado"),
                         Triple("NUBLADO", "☁️", "Nublado"),
                         Triple("LLUVIOSO", "🌧️", "Lluvioso"),
                         Triple("VIENTO", "🪁", "Viento"),
@@ -1278,6 +1283,7 @@ private fun categoryLabel(value: String): String = when (value) {
     "Super Mega" -> "Super Mega"
     "Ultrabestias" -> "Ultrabestias"
     "Élite" -> "Élite"
+    "Gigamax" -> "Gigamax"
     else -> value
 }
 
@@ -1298,6 +1304,8 @@ fun pokemonNameSpanish(value: String): String {
     val normalized = value.trim()
         .removeSuffix("_GIGANTAMAX")
         .removeSuffix("_DYNAMAX")
+        .removeSuffix("_SHADOW_FORM")
+        .removeSuffix("_SHADOW")
         .replace('_', ' ')
         .lowercase(Locale.ROOT)
         .split(' ')
@@ -1384,8 +1392,8 @@ private fun weatherBoostsForTypes(types: List<String>): List<String> {
         "fire" to "☀️ Soleado / 🌙 Despejado",
         "grass" to "☀️ Soleado / 🌙 Despejado",
         "ground" to "☀️ Soleado / 🌙 Despejado",
-        "normal" to "⛅ Parcialmente nublado",
-        "rock" to "⛅ Parcialmente nublado",
+        "normal" to "⛅ Parcial nublado",
+        "rock" to "⛅ Parcial nublado",
         "fairy" to "☁️ Nublado",
         "fighting" to "☁️ Nublado",
         "poison" to "☁️ Nublado",
