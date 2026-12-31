@@ -6,10 +6,10 @@ import android.location.Address
 import android.location.Geocoder
 import android.os.Handler
 import android.os.Looper
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,26 +19,66 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Cache
+import okhttp3.OkHttpClient
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.module.http.HttpRequestUtil
+import java.io.File
 import java.util.Locale
+
+private const val OSM_RASTER_STYLE = """
+{
+  "version": 8,
+  "name": "Raids PoGo OpenStreetMap",
+  "sources": {
+    "openstreetmap": {
+      "type": "raster",
+      "tiles": ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+      "tileSize": 256,
+      "attribution": "© OpenStreetMap contributors"
+    }
+  },
+  "layers": [
+    {
+      "id": "openstreetmap",
+      "type": "raster",
+      "source": "openstreetmap",
+      "minzoom": 0,
+      "maxzoom": 19
+    }
+  ]
+}
+"""
 
 @Composable
 fun RaidLocationPickerDialog(
@@ -48,19 +88,24 @@ fun RaidLocationPickerDialog(
     onConfirm: (Double, Double, String, String) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+
     var coordinateText by remember {
         mutableStateOf(
-            if (initialLatitude != null && initialLongitude != null)
+            if (initialLatitude != null && initialLongitude != null) {
                 String.format(Locale.US, "%.6f,%.6f", initialLatitude, initialLongitude)
-            else ""
+            } else {
+                ""
+            }
         )
     }
     var selectedLatitude by remember { mutableStateOf(initialLatitude) }
     var selectedLongitude by remember { mutableStateOf(initialLongitude) }
     var confirmBusy by remember { mutableStateOf(false) }
     var mapReady by remember { mutableStateOf(false) }
-    var mapWebView by remember { mutableStateOf<WebView?>(null) }
+    var mapView by remember { mutableStateOf<MapView?>(null) }
+    var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
     fun updatePoint(latitude: Double, longitude: Double, moveMap: Boolean) {
@@ -70,12 +115,19 @@ fun RaidLocationPickerDialog(
             errorText = "Las coordenadas están fuera del rango válido."
             return
         }
+
         selectedLatitude = latitude
         selectedLongitude = longitude
         coordinateText = String.format(Locale.US, "%.6f,%.6f", latitude, longitude)
         errorText = null
-        if (moveMap && mapReady) {
-            mapWebView?.evaluateJavascript("window.setRaidPoint($latitude,$longitude,15);", null)
+
+        if (moveMap) {
+            val map = mapLibreMap
+            if (mapReady && map != null) {
+                map.animateCamera(
+                    CameraUpdateFactory.newLatLngZoom(LatLng(latitude, longitude), 15.0)
+                )
+            }
         }
     }
 
@@ -88,11 +140,35 @@ fun RaidLocationPickerDialog(
         return latitude to longitude
     }
 
+    DisposableEffect(mapView, lifecycleOwner) {
+        val view = mapView
+        if (view == null) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> view.onStart()
+                    Lifecycle.Event.ON_RESUME -> view.onResume()
+                    Lifecycle.Event.ON_PAUSE -> view.onPause()
+                    Lifecycle.Event.ON_STOP -> view.onStop()
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                runCatching { view.onPause() }
+                runCatching { view.onStop() }
+                runCatching { view.onDestroy() }
+            }
+        }
+    }
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(22.dp),
-            color = androidx.compose.ui.graphics.Color(0xFF17233F)
+            color = Color(0xFF17233F)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -100,12 +176,12 @@ fun RaidLocationPickerDialog(
             ) {
                 Text(
                     "📍 Ubicación de la incursión",
-                    color = androidx.compose.ui.graphics.Color.White,
+                    color = Color.White,
                     style = MaterialTheme.typography.titleLarge
                 )
                 Text(
-                    "Mueve el mapa y toca el punto deseado, o pega las coordenadas.",
-                    color = androidx.compose.ui.graphics.Color(0xFFADB8CA),
+                    "Desplaza el mapa para centrar el marcador en el lugar de la incursión, o pega las coordenadas.",
+                    color = Color(0xFFADB8CA),
                     style = MaterialTheme.typography.bodySmall
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -125,12 +201,17 @@ fun RaidLocationPickerDialog(
                         modifier = Modifier.weight(1f),
                         singleLine = true,
                         label = { Text("Latitud, longitud") },
-                        placeholder = { Text("40.755200,-73.983000") }
+                        placeholder = { Text("4.711000,-74.072100") }
                     )
                     OutlinedButton(
                         onClick = {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val pasted = clipboard.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                            val pasted = clipboard.primaryClip
+                                ?.getItemAt(0)
+                                ?.coerceToText(context)
+                                ?.toString()
+                                .orEmpty()
+
                             if (pasted.isBlank()) {
                                 errorText = "El portapapeles no contiene coordenadas."
                             } else {
@@ -145,75 +226,102 @@ fun RaidLocationPickerDialog(
                                 }
                             }
                         }
-                    ) { Text("Pegar") }
+                    ) {
+                        Text("Pegar")
+                    }
                 }
+
                 AndroidView(
                     modifier = Modifier.fillMaxWidth().height(300.dp),
                     factory = { viewContext ->
-                        WebView(viewContext).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
-                            settings.userAgentString = "${settings.userAgentString} RaidsPoGo/1.0.3"
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
-                                    if (message.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
-                                        Handler(Looper.getMainLooper()).post {
-                                            errorText = "Error del mapa: ${message.message()}"
-                                        }
-                                    }
-                                    return true
+                        MapLibre.getInstance(viewContext.applicationContext)
+                        HttpRequestUtil.setOkHttpClient(
+                            createMapHttpClient(viewContext) { message ->
+                                errorText = message
+                            }
+                        )
+
+                        val nativeMapView = MapView(viewContext).apply {
+                            onCreate(null)
+                            addOnDidFailLoadingMapListener { message ->
+                                Handler(Looper.getMainLooper()).post {
+                                    mapReady = false
+                                    errorText = "No se pudo cargar el mapa: $message"
                                 }
                             }
-                            webViewClient = WebViewClient()
-                            addJavascriptInterface(object {
-                                @JavascriptInterface
-                                fun onMapPoint(latitude: Double, longitude: Double) {
-                                    Handler(Looper.getMainLooper()).post {
-                                        updatePoint(latitude, longitude, false)
-                                    }
-                                }
+                            getMapAsync { map ->
+                                mapLibreMap = map
+                                map.uiSettings.isLogoEnabled = false
+                                map.uiSettings.isAttributionEnabled = false
+                                map.setStyle(Style.Builder().fromJson(OSM_RASTER_STYLE)) {
+                                    mapReady = true
+                                    errorText = null
 
-                                @JavascriptInterface
-                                fun onMapReady() {
-                                    Handler(Looper.getMainLooper()).post {
-                                        mapReady = true
-                                        errorText = null
-                                    }
-                                }
+                                    val startLatitude = selectedLatitude
+                                        ?.takeIf { it.isFinite() } ?: 4.7110
+                                    val startLongitude = selectedLongitude
+                                        ?.takeIf { it.isFinite() } ?: -74.0721
+                                    val startZoom = if (
+                                        selectedLatitude != null && selectedLongitude != null
+                                    ) 15.0 else 5.5
 
-                                @JavascriptInterface
-                                fun onMapError(message: String) {
-                                    Handler(Looper.getMainLooper()).post {
-                                        mapReady = false
-                                        errorText = "No se pudo cargar el mapa: $message. Comprueba tu conexión e inténtalo de nuevo."
+                                    map.cameraPosition = CameraPosition.Builder()
+                                        .target(LatLng(startLatitude, startLongitude))
+                                        .zoom(startZoom)
+                                        .build()
+
+                                    map.addOnCameraIdleListener {
+                                        val center = map.cameraPosition.target
+                                        updatePoint(center.latitude, center.longitude, false)
                                     }
                                 }
-                            }, "RaidMapBridge")
-                            val initialLat = initialLatitude?.takeIf { it.isFinite() } ?: 20.0
-                            val initialLon = initialLongitude?.takeIf { it.isFinite() } ?: 0.0
-                            val initialZoom = if (initialLatitude != null && initialLongitude != null) 14 else 2
-                            loadDataWithBaseURL(
-                                "https://raidspogo-map.local/",
-                                mapHtml(initialLat, initialLon, initialZoom),
-                                "text/html",
-                                "UTF-8",
-                                null
+                            }
+                        }
+                        mapView = nativeMapView
+
+                        FrameLayout(viewContext).apply {
+                            addView(
+                                nativeMapView,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                            addView(
+                                TextView(viewContext).apply {
+                                    text = "📍"
+                                    textSize = 29f
+                                    gravity = Gravity.CENTER
+                                    elevation = 12f
+                                    isClickable = false
+                                    isFocusable = false
+                                },
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                                    Gravity.CENTER
+                                )
                             )
                         }
                     },
-                    update = { mapWebView = it }
+                    update = { }
                 )
+
                 Text(
                     "© OpenStreetMap contributors",
-                    color = androidx.compose.ui.graphics.Color(0xFFADB8CA),
+                    color = Color(0xFFADB8CA),
                     style = MaterialTheme.typography.labelSmall
                 )
+
                 if (errorText != null) {
-                    Text(errorText.orEmpty(), color = androidx.compose.ui.graphics.Color(0xFFFFA36B))
+                    Text(errorText.orEmpty(), color = Color(0xFFFFA36B))
                 }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Text("Cancelar")
                     }
                     Button(
@@ -224,6 +332,7 @@ fun RaidLocationPickerDialog(
                                 errorText = "Selecciona un punto en el mapa o pega las coordenadas."
                                 return@Button
                             }
+
                             confirmBusy = true
                             errorText = null
                             scope.launch {
@@ -238,7 +347,6 @@ fun RaidLocationPickerDialog(
                                 val city = address?.let(::cityName).orEmpty()
                                 val country = address?.countryName.orEmpty()
                                 confirmBusy = false
-                                // Las coordenadas son la ubicación principal; la geocodificación es complementaria.
                                 onConfirm(latitude, longitude, city, country)
                             }
                         },
@@ -254,95 +362,45 @@ fun RaidLocationPickerDialog(
     }
 }
 
+private fun createMapHttpClient(
+    context: Context,
+    onHttpError: (String) -> Unit
+): OkHttpClient {
+    val mainHandler = Handler(Looper.getMainLooper())
+    val cache = Cache(
+        File(context.cacheDir, "raids-pogo-map-http-cache"),
+        32L * 1024L * 1024L
+    )
+
+    return OkHttpClient.Builder()
+        .cache(cache)
+        .addInterceptor { chain ->
+            val request = chain.request()
+                .newBuilder()
+                .header("User-Agent", "RaidsPoGo/1.0.2 (Android)")
+                .build()
+            val response = chain.proceed(request)
+
+            if (response.code == 429) {
+                mainHandler.post {
+                    onHttpError(
+                        "OpenStreetMap limitó temporalmente las solicitudes (HTTP 429). Espera un momento y vuelve a mover el mapa."
+                    )
+                }
+            } else if (!response.isSuccessful) {
+                mainHandler.post {
+                    onHttpError("El proveedor del mapa respondió HTTP ${response.code}.")
+                }
+            }
+
+            response
+        }
+        .build()
+}
+
 private fun cityName(address: Address): String =
     address.locality
         ?: address.subLocality
         ?: address.subAdminArea
         ?: address.adminArea
         ?: ""
-
-private fun mapHtml(latitude: Double, longitude: Double, zoom: Int): String = """
-<!doctype html>
-<html>
-<head>
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<style>
-html,body,#map{height:100%;width:100%;margin:0;padding:0;background:#dce6ef}
-.leaflet-control-attribution{font-size:10px}
-#map-error{display:none;position:absolute;z-index:1000;left:12px;right:12px;top:12px;padding:10px;border-radius:8px;background:#17233f;color:#fff;font:14px sans-serif}
-</style>
-<link id="leaflet-css" rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css"
- onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';">
-</head>
-<body>
-<div id="map"></div>
-<div id="map-error"></div>
-<script>
-(function(){
- const errorBox=document.getElementById('map-error');
- function showError(message){
-   errorBox.textContent=message;
-   errorBox.style.display='block';
-   try{RaidMapBridge.onMapError(message);}catch(e){}
- }
- function startMap(){
-   try{
-     if(!window.L){showError('No se pudo iniciar la biblioteca cartográfica.');return;}
-     const map=L.map('map').setView([$latitude,$longitude],$zoom);
-     const tiles=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{
-       maxZoom:19,
-       attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-     }).addTo(map);
-     tiles.on('tileerror',function(){
-       showError('El proveedor del mapa no responde o limitó las solicitudes.');
-     });
-     tiles.on('tileload',function(){
-       errorBox.style.display='none';
-     });
-     let marker=null;
-     window.setRaidPoint=function(lat,lon,zoom){
-       if(marker){marker.setLatLng([lat,lon]);}
-       else{
-         marker=L.marker([lat,lon],{draggable:true}).addTo(map);
-         marker.on('dragend',function(e){
-           const p=e.target.getLatLng();
-           RaidMapBridge.onMapPoint(p.lat,p.lng);
-         });
-       }
-       map.setView([lat,lon],zoom||map.getZoom());
-     };
-     if($zoom > 2){window.setRaidPoint($latitude,$longitude,$zoom);}
-     map.on('click',function(e){
-       window.setRaidPoint(e.latlng.lat,e.latlng.lng,map.getZoom());
-       RaidMapBridge.onMapPoint(e.latlng.lat,e.latlng.lng);
-     });
-     setTimeout(function(){map.invalidateSize();},250);
-     RaidMapBridge.onMapReady();
-   }catch(e){showError(e.message||'Error desconocido al iniciar el mapa.');}
- }
- function loadLeaflet(primary, fallback){
-   const script=document.createElement('script');
-   script.src=primary;
-   script.onload=startMap;
-   script.onerror=function(){
-     if(fallback){
-       const backup=document.createElement('script');
-       backup.src=fallback;
-       backup.onload=startMap;
-       backup.onerror=function(){showError('No se pudo descargar Leaflet desde los servidores disponibles.');};
-       document.head.appendChild(backup);
-     }else{
-       showError('No se pudo descargar Leaflet desde los servidores disponibles.');
-     }
-   };
-   document.head.appendChild(script);
- }
- loadLeaflet(
-   'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js',
-   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'
- );
-})();
-</script>
-</body>
-</html>
-""".trimIndent()
