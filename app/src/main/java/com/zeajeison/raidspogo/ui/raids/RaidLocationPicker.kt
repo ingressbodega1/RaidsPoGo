@@ -1,11 +1,19 @@
 package com.zeajeison.raidspogo.ui.raids
 
+import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.location.Address
 import android.location.Geocoder
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Handler
 import android.os.Looper
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -108,6 +116,7 @@ fun RaidLocationPickerDialog(
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
     var pendingMapTarget by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var locating by remember { mutableStateOf(false) }
 
     fun updatePoint(latitude: Double, longitude: Double, moveMap: Boolean) {
         if (!latitude.isFinite() || !longitude.isFinite() ||
@@ -131,6 +140,62 @@ fun RaidLocationPickerDialog(
             } else {
                 pendingMapTarget = latitude to longitude
             }
+        }
+    }
+
+    fun centerOnCurrentLocation() {
+        val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val providers = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER
+        ).filter { provider ->
+            runCatching { locationManager.isProviderEnabled(provider) }.getOrDefault(false)
+        }
+        if (providers.isEmpty()) {
+            locating = false
+            errorText = "Activa la ubicación del teléfono e inténtalo de nuevo."
+            return
+        }
+
+        val lastKnown = providers.mapNotNull { provider ->
+            runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
+        }.maxByOrNull { it.time }
+
+        if (lastKnown != null) {
+            locating = false
+            updatePoint(lastKnown.latitude, lastKnown.longitude, true)
+            return
+        }
+
+        val listener = LocationListener { location ->
+            locating = false
+            updatePoint(location.latitude, location.longitude, true)
+        }
+        try {
+            providers.forEach { provider ->
+                locationManager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+            }
+        } catch (_: SecurityException) {
+            locating = false
+            errorText = "No se concedió permiso para acceder a la ubicación."
+        } catch (error: Exception) {
+            locating = false
+            errorText = "No fue posible obtener la ubicación: ${error.localizedMessage.orEmpty()}"
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            locating = true
+            errorText = null
+            centerOnCurrentLocation()
+        } else {
+            locating = false
+            errorText = "Concede permiso de ubicación para centrar el mapa."
         }
     }
 
@@ -231,6 +296,38 @@ fun RaidLocationPickerDialog(
                         }
                     ) {
                         Text("Pegar")
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val fineGranted = ContextCompat.checkSelfPermission(
+                            context, Manifest.permission.ACCESS_FINE_LOCATION
+                        ) == PackageManager.PERMISSION_GRANTED
+                        val coarseGranted = ContextCompat.checkSelfPermission(
+                            context, Manifest.permission.ACCESS_COARSE_LOCATION
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (fineGranted || coarseGranted) {
+                            locating = true
+                            errorText = null
+                            centerOnCurrentLocation()
+                        } else {
+                            locationPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !locating
+                ) {
+                    if (locating) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text("  Buscando ubicación…")
+                    } else {
+                        Text("◎ Mi ubicación")
                     }
                 }
 
