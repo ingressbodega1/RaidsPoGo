@@ -1614,7 +1614,10 @@ fun pokemonNameSpanish(value: String): String {
     if (raw.isBlank()) return value
 
     val slug = raw
-        .replace(Regex("^(ALOLAN|GALARIAN|HISUIAN|PALDEAN)_"), "")
+        .replace(Regex("^ALOLAN_(.+)$"), "$1_ALOLA")
+        .replace(Regex("^GALARIAN_(.+)$"), "$1_GALAR")
+        .replace(Regex("^HISUIAN_(.+)$"), "$1_HISUI")
+        .replace(Regex("^PALDEAN_(.+)$"), "$1_PALDEA")
         .replace(Regex("_SHADOW(_FORM)?$"), "")
         .replace(Regex("_DYNAMAX$"), "")
         .replace(Regex("_GIGANTAMAX$"), "-gmax")
