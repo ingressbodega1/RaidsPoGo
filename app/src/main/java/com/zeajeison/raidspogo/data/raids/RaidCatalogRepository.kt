@@ -233,10 +233,15 @@ class RaidCatalogRepository(context: Context) {
             val tierObject = tiers.optJSONObject(index) ?: continue
             val tier = tierObject.optString("tier").takeIf { it.isNotBlank() } ?: continue
             if (isInactiveTier(tier)) continue
+            // Algunos niveles pueden incluir su propia ventana de disponibilidad.
+            // Si existe, solo se acepta mientras la ventana esté activa.
+            if (!tierObject.isWithinAvailabilityWindow(now)) continue
 
             val raids = tierObject.optJSONArray("raids") ?: continue
             for (raidIndex in 0 until raids.length()) {
                 val raid = raids.optJSONObject(raidIndex) ?: continue
+                if (!raid.isWithinAvailabilityWindow(now)) continue
+
                 val pokemon = raid.optString("pokemon")
                     .ifBlank { raid.optString("pokemonId") }
                     .takeIf { it.isNotBlank() } ?: continue
@@ -257,9 +262,9 @@ class RaidCatalogRepository(context: Context) {
             val tier = event.optString("tier").takeIf { it.isNotBlank() } ?: continue
             if (isInactiveTier(tier)) continue
 
-            val start = event.optLong("startDate", 0L)
-            val end = event.optLong("endDate", 0L)
-            if (start <= 0L || end <= 0L || now < start || now >= end) continue
+            // breakingNews representa anuncios con fechas: sin ambas fechas válidas
+            // no se considera una incursión habilitada.
+            if (!event.isWithinAvailabilityWindow(now, requireWindow = true)) continue
 
             val pokemon = event.optString("pokemon").takeIf { it.isNotBlank() } ?: continue
             bosses += createBoss(
@@ -287,8 +292,13 @@ class RaidCatalogRepository(context: Context) {
         shiny: Boolean,
         pokemonIndex: Map<String, PokemonCombatData>
     ): RaidBoss {
-        val isGigantamax = pokemon.endsWith("_GIGANTAMAX", ignoreCase = true)
-        val isDynamax = tier.contains("_MAX", ignoreCase = true) && !isGigantamax
+        val isGigantamax = pokemon.contains("GIGANTAMAX", ignoreCase = true) ||
+            tier.contains("GIGANTAMAX", ignoreCase = true)
+        val isDynamax = !isGigantamax && (
+            tier.contains("_MAX", ignoreCase = true) ||
+                tier.contains("DYNAMAX", ignoreCase = true) ||
+                pokemon.contains("_DYNAMAX", ignoreCase = true)
+            )
         val kind = when {
             isGigantamax -> "GIGANTAMAX"
             isDynamax -> "DYNAMAX"
@@ -567,8 +577,31 @@ class RaidCatalogRepository(context: Context) {
         else -> null
     }
 
-    private fun isInactiveTier(tier: String): Boolean =
-        tier.equals("RAID_LEVEL_UNSET", ignoreCase = true) ||
-            tier.endsWith("_FUTURE", ignoreCase = true) ||
-            tier.endsWith("_LEGACY", ignoreCase = true)
+    /**
+     * Una ventana es opcional en tiers/raids normales, pero si el origen la informa
+     * debe estar completa y activa. En breakingNews se exige siempre.
+     * Pokebattler entrega startDate/endDate como Unix epoch en milisegundos.
+     */
+    private fun JSONObject.isWithinAvailabilityWindow(
+        now: Long,
+        requireWindow: Boolean = false
+    ): Boolean {
+        val hasStart = has("startDate") && !isNull("startDate")
+        val hasEnd = has("endDate") && !isNull("endDate")
+        if (!hasStart && !hasEnd) return !requireWindow
+        if (!hasStart || !hasEnd) return false
+
+        val start = optLong("startDate", 0L)
+        val end = optLong("endDate", 0L)
+        return start > 0L && end > start && now >= start && now < end
+    }
+
+    private fun isInactiveTier(tier: String): Boolean {
+        val normalized = tier.trim().uppercase(Locale.ROOT)
+        return normalized == "RAID_LEVEL_UNSET" ||
+            normalized.contains("_FUTURE") ||
+            normalized.contains("_UPCOMING") ||
+            normalized.contains("_LEGACY") ||
+            normalized.contains("_PAST")
+    }
 }
