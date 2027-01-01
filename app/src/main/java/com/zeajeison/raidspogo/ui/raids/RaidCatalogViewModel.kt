@@ -63,17 +63,27 @@ class RaidCatalogViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 publish(catalog, offline = false)
             } catch (error: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    isRefreshing = false,
-                    isOfflineData = _uiState.value.bosses.isNotEmpty(),
-                    refreshMessage = null,
-                    errorMessage = if (_uiState.value.bosses.isEmpty()) {
-                        "No fue posible descargar el catálogo. Comprueba tu conexión e inténtalo de nuevo."
-                    } else {
-                        "No se pudo actualizar. Se conservan los últimos datos descargados."
-                    }
-                )
+                // Solo conservar datos locales si su descarga tiene menos de 15 minutos.
+                val freshCache = withContext(Dispatchers.IO) {
+                    repository.loadCached()
+                }
+                if (freshCache != null) {
+                    publish(freshCache, offline = true)
+                    _uiState.value = _uiState.value.copy(
+                        isRefreshing = false,
+                        errorMessage = "No se pudo actualizar. Se muestran datos recientes de la caché (menos de 15 minutos)."
+                    )
+                } else {
+                    _uiState.value = _uiState.value.copy(
+                        bosses = emptyList(),
+                        isLoading = false,
+                        isRefreshing = false,
+                        isOfflineData = false,
+                        updatedAt = null,
+                        refreshMessage = null,
+                        errorMessage = "No fue posible obtener la rotación vigente. Comprueba tu conexión e inténtalo de nuevo."
+                    )
+                }
             }
         }
     }
