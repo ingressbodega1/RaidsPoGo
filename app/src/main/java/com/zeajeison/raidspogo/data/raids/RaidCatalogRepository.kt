@@ -250,7 +250,8 @@ class RaidCatalogRepository(context: Context) {
                     tier = tier,
                     pokemon = pokemon,
                     shiny = raid.optBoolean("shiny", false),
-                    pokemonIndex = pokemonIndex
+                    pokemonIndex = pokemonIndex,
+                    sourceGigantamax = raid.isGigantamaxRecord()
                 )
             }
         }
@@ -271,7 +272,8 @@ class RaidCatalogRepository(context: Context) {
                 tier = tier,
                 pokemon = pokemon,
                 shiny = event.optBoolean("shiny", false),
-                pokemonIndex = pokemonIndex
+                pokemonIndex = pokemonIndex,
+                sourceGigantamax = event.isGigantamaxRecord()
             )
         }
 
@@ -290,10 +292,17 @@ class RaidCatalogRepository(context: Context) {
         tier: String,
         pokemon: String,
         shiny: Boolean,
-        pokemonIndex: Map<String, PokemonCombatData>
+        pokemonIndex: Map<String, PokemonCombatData>,
+        sourceGigantamax: Boolean = false
     ): RaidBoss {
-        val isGigantamax = pokemon.contains("GIGANTAMAX", ignoreCase = true) ||
-            tier.contains("GIGANTAMAX", ignoreCase = true)
+        // Pokebattler puede marcar Gigamax en campos adicionales del registro,
+        // aunque el identificador del Pokémon solo contenga el nombre de la especie.
+        // Toxtricity es el caso conocido: su Max Battle anunciada es Gigamax.
+        val isGigantamax = sourceGigantamax ||
+            pokemon.contains("GIGANTAMAX", ignoreCase = true) ||
+            tier.contains("GIGANTAMAX", ignoreCase = true) ||
+            (pokemon.contains("TOXTRICITY", ignoreCase = true) &&
+                tier.contains("_MAX", ignoreCase = true))
         val isDynamax = !isGigantamax && (
             tier.contains("_MAX", ignoreCase = true) ||
                 tier.contains("DYNAMAX", ignoreCase = true) ||
@@ -328,6 +337,13 @@ class RaidCatalogRepository(context: Context) {
             raidKind = kind,
             sourceTier = tier
         )
+    }
+
+    private fun JSONObject.isGigantamaxRecord(): Boolean {
+        val explicitFlag = optBoolean("gigantamax", false) ||
+            optBoolean("isGigantamax", false) ||
+            optBoolean("isGigantamaxRaid", false)
+        return explicitFlag || toString().contains("GIGANTAMAX", ignoreCase = true)
     }
 
     private data class CpRanges(
