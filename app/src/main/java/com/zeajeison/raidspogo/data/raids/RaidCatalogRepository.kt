@@ -62,17 +62,18 @@ private data class PokemonCombatData(
 internal fun raidCategoryOrder(category: String): Int {
     val value = category.trim().lowercase(Locale.ROOT)
     return when {
-        value.startsWith("mega") -> 0
         value == "nivel 5" -> 10
-        value == "nivel 3" -> 11
-        value == "nivel 1" -> 12
-        value.startsWith("oscuras") && value.contains("nivel 5") -> 20
-        value.startsWith("oscuras") && value.contains("nivel 3") -> 21
-        value.startsWith("oscuras") && value.contains("nivel 1") -> 22
-        value.startsWith("dynamax") && value.contains("nivel 4") -> 30
-        value.startsWith("dynamax") && value.contains("nivel 3") -> 31
-        value.startsWith("dynamax") && value.contains("nivel 2") -> 32
-        value.startsWith("dynamax") && value.contains("nivel 1") -> 33
+        value == "mega" -> 11
+        value == "nivel 3" -> 12
+        value == "nivel 1" -> 13
+        value.startsWith("oscuro nivel 5") -> 20
+        value.startsWith("oscuro nivel 3") -> 21
+        value.startsWith("oscuro nivel 1") -> 22
+        value.startsWith("dinamax nivel 6") -> 30
+        value.startsWith("dinamax nivel 5") -> 31
+        value.startsWith("dinamax nivel 3") -> 32
+        value.startsWith("dinamax nivel 2") -> 33
+        value.startsWith("dinamax nivel 1") -> 34
         value.startsWith("gigamax") -> 40
         value.startsWith("ultrabestias") -> 50
         value.startsWith("élite") -> 51
@@ -352,20 +353,20 @@ class RaidCatalogRepository(context: Context) {
 
     private fun categoryFor(tier: String, isGigantamax: Boolean, isDynamax: Boolean): String {
         if (isGigantamax) return "Gigamax"
-
-        val level = tier.removePrefix("RAID_LEVEL_")
-            .substringBefore("_MAX")
-            .replace('_', '/')
-        if (isDynamax) return "Dynamax · Nivel $level"
         if (tier.contains("MEGA", ignoreCase = true)) return "Mega"
         if (tier.contains("ULTRA_BEAST", ignoreCase = true)) return "Ultrabestias"
         if (tier.contains("ELITE", ignoreCase = true)) return "Élite"
 
         val shadow = tier.contains("SHADOW", ignoreCase = true)
-        val normalLevel = tier.removePrefix("RAID_LEVEL_")
+        val rawLevel = tier.removePrefix("RAID_LEVEL_")
             .substringBefore("_SHADOW")
-            .replace('_', '/')
-        return (if (shadow) "Oscuras · " else "") + "Nivel $normalLevel"
+            .substringBefore("_MAX")
+        val level = rawLevel.replace('_', '/')
+        return when {
+            isDynamax -> "Dinamax Nivel $level"
+            shadow -> "Oscuro Nivel $level"
+            else -> "Nivel $level"
+        }
     }
 
     private fun parsePokemonIndex(jsonText: String): Map<String, PokemonCombatData> {
