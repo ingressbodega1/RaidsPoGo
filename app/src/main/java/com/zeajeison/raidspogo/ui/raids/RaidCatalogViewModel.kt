@@ -84,13 +84,28 @@ class RaidCatalogViewModel(application: Application) : AndroidViewModel(applicat
         refreshMessage: String? = null
     ) {
         val previousCategory = _uiState.value.selectedCategory
-        val categories = listOf("Todas") + catalog.bosses
+        val requiredCategories = listOf(
+            "Todas",
+            "Nivel 5",
+            "Mega",
+            "Nivel 3",
+            "Nivel 1",
+            "Oscuro Nivel 5",
+            "Oscuro Nivel 3",
+            "Oscuro Nivel 1",
+            "Dinamax Nivel 6",
+            "Dinamax Nivel 5",
+            "Dinamax Nivel 3",
+            "Dinamax Nivel 2",
+            "Dinamax Nivel 1",
+            "Gigamax"
+        )
+        val additionalCategories = catalog.bosses
             .map { it.category }
             .distinct()
-            .sortedWith(
-                compareBy<String> { raidCategoryOrder(it) }
-                    .thenBy { it }
-            )
+            .filterNot { it in requiredCategories }
+            .sortedWith(compareBy<String> { raidCategoryOrder(it) }.thenBy { it })
+        val categories = requiredCategories + additionalCategories
         _uiState.value = RaidCatalogUiState(
             bosses = catalog.bosses,
             categories = categories,
