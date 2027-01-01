@@ -111,6 +111,11 @@ class RaidCatalogRepository(context: Context) {
     }
 
     fun loadCached(): RaidCatalog? {
+        val fetchedAt = preferences.getLong(CACHE_RAIDS_FETCHED_AT, 0L)
+        val cacheAge = System.currentTimeMillis() - fetchedAt
+        // Nunca publicar una rotación cuya caché haya superado los 15 minutos.
+        if (fetchedAt <= 0L || cacheAge < 0L || cacheAge >= RAID_CACHE_TTL_MS) return null
+
         val cachedRaids = preferences.getString(CACHE_JSON, null) ?: return null
         val cachedPokemon = runCatching {
             if (pokemonCacheFile.isFile) pokemonCacheFile.readText(Charsets.UTF_8) else ""
@@ -254,7 +259,7 @@ class RaidCatalogRepository(context: Context) {
 
             val start = event.optLong("startDate", 0L)
             val end = event.optLong("endDate", 0L)
-            if (start <= 0L || end <= 0L || now < start || now > end) continue
+            if (start <= 0L || end <= 0L || now < start || now >= end) continue
 
             val pokemon = event.optString("pokemon").takeIf { it.isNotBlank() } ?: continue
             bosses += createBoss(
