@@ -57,7 +57,7 @@ private data class PokemonCombatData(
 
 /**
  * Orden permanente del catálogo:
- * Mega, normales 5/3/1, oscuras 5/3/1, Dynamax 4/3/2/1 y Gigamax.
+ * Nivel 5, Mega, Nivel 3, Nivel 1, Oscuro 5/3/1, Dinamax 6/5/3/2/1 y Gigamax.
  */
 internal fun raidCategoryOrder(category: String): Int {
     val value = category.trim().lowercase(Locale.ROOT)
