@@ -1605,11 +1605,16 @@ private val pokemonNamesSpanish = mapOf(
     "pecharunt" to "Pecharunt"
 )
 
+private val pokemonNamesSpanishByCompactKey = pokemonNamesSpanish.entries.associate { (key, name) ->
+    key.filter { it.isLetterOrDigit() } to name
+}
+
 fun pokemonNameSpanish(value: String): String {
     val raw = value.trim().uppercase(Locale.ROOT)
     if (raw.isBlank()) return value
 
     val slug = raw
+        .replace(Regex("^(ALOLAN|GALARIAN|HISUIAN|PALDEAN)_"), "")
         .replace(Regex("_SHADOW(_FORM)?$"), "")
         .replace(Regex("_DYNAMAX$"), "")
         .replace(Regex("_GIGANTAMAX$"), "-gmax")
@@ -1642,7 +1647,10 @@ fun pokemonNameSpanish(value: String): String {
         candidates += parts.take(size).joinToString("-")
     }
 
-    candidates.firstNotNullOfOrNull { pokemonNamesSpanish[it] }?.let { return it }
+    candidates.firstNotNullOfOrNull { candidate ->
+        pokemonNamesSpanish[candidate]
+            ?: pokemonNamesSpanishByCompactKey[candidate.filter { it.isLetterOrDigit() }]
+    }?.let { return it }
 
     val fallback = slug.replace('-', ' ').split(' ')
         .filter { it.isNotBlank() }
