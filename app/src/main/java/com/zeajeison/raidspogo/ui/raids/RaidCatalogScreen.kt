@@ -1308,43 +1308,6 @@ private fun formatUpdatedAt(value: String): String {
 }
 
 
-fun pokemonNameSpanish(value: String): String {
-    val normalized = value.trim()
-        .removeSuffix("_GIGANTAMAX")
-        .removeSuffix("_DYNAMAX")
-        .removeSuffix("_SHADOW_FORM")
-        .removeSuffix("_SHADOW")
-        .replace('_', ' ')
-        .lowercase(Locale.ROOT)
-        .split(' ')
-        .filter { it.isNotBlank() }
-        .joinToString(" ") { word -> word.replaceFirstChar { it.uppercase(Locale.ROOT) } }
-    val localized = mapOf(
-        "Type: Null" to "Código Cero",
-        "Great Tusk" to "Colmilargo",
-        "Scream Tail" to "Colagrito",
-        "Brute Bonnet" to "Furioseta",
-        "Flutter Mane" to "Melenaleteo",
-        "Slither Wing" to "Reptalada",
-        "Sandy Shocks" to "Pelarena",
-        "Iron Treads" to "Ferrodada",
-        "Iron Bundle" to "Ferrosaco",
-        "Iron Hands" to "Ferropalmas",
-        "Iron Jugulis" to "Ferrocuello",
-        "Iron Moth" to "Ferropolilla",
-        "Iron Thorns" to "Ferropúas",
-        "Roaring Moon" to "Bramaluna",
-        "Iron Valiant" to "Ferropaladín",
-        "Walking Wake" to "Ondulagua",
-        "Iron Leaves" to "Ferroverdor",
-        "Gouging Fire" to "Flamariete",
-        "Raging Bolt" to "Electrofuria",
-        "Iron Boulder" to "Ferromole",
-        "Iron Crown" to "Ferrotesta"
-    )
-    return localized[normalized] ?: normalized
-}
-
 private fun canonicalPokemonType(value: String): String {
     val key = value.trim().lowercase(java.util.Locale.ROOT)
         .replace(" ", "")
