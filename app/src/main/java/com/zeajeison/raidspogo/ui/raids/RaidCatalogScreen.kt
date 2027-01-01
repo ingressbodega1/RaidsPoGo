@@ -949,30 +949,6 @@ private fun QueueTicketPanel(
                 ticket.status == "ASSIGNED" && ticket.kind == "TRAINER" -> {
                     val host = ticket.hostUid?.let { state.profiles[it] }
                     Text("Te asignaron a una sala.", color = RaidGreen, fontWeight = FontWeight.Bold)
-                    if (ticket.locationLatitude != null && ticket.locationLongitude != null) {
-                        val coordinate = String.format(
-                            Locale.US, "%.6f,%.6f",
-                            ticket.locationLatitude, ticket.locationLongitude
-                        )
-                        val clipboard = LocalClipboardManager.current
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("📍 Ubicación de la incursión", color = RaidGreen, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "${ticket.locationCity ?: "Ciudad no identificada"}, ${ticket.locationCountry ?: "País no identificado"}",
-                                color = Color.White,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(coordinate, modifier = Modifier.weight(1f), color = RaidBlue, fontWeight = FontWeight.Bold)
-                                IconButton(
-                                    onClick = { clipboard.setText(AnnotatedString(coordinate)) },
-                                    modifier = Modifier.size(38.dp)
-                                ) {
-                                    Icon(Icons.Outlined.ContentCopy, contentDescription = "Copiar coordenadas", tint = RaidBlue)
-                                }
-                            }
-                        }
-                    }
                     if (host != null) {
                         val clipboard = LocalClipboardManager.current
                         Text("Anfitrión: ${host.nickname}", color = Color.White)
@@ -1008,6 +984,30 @@ private fun QueueTicketPanel(
                         }
                     } else {
                         Text("Cargando los datos del anfitrión…", color = RaidMuted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (ticket.locationLatitude != null && ticket.locationLongitude != null) {
+                        val coordinate = String.format(
+                            Locale.US, "%.6f,%.6f",
+                            ticket.locationLatitude, ticket.locationLongitude
+                        )
+                        val clipboard = LocalClipboardManager.current
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("📍 Ubicación de la incursión", color = RaidGreen, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "${ticket.locationCity ?: "Ciudad no identificada"}, ${ticket.locationCountry ?: "País no identificado"}",
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(coordinate, modifier = Modifier.weight(1f), color = RaidBlue, fontWeight = FontWeight.Bold)
+                                IconButton(
+                                    onClick = { clipboard.setText(AnnotatedString(coordinate)) },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(Icons.Outlined.ContentCopy, contentDescription = "Copiar coordenadas", tint = RaidBlue)
+                                }
+                            }
+                        }
                     }
                     Text("Clima ${weatherEmoji(ticket.weather)}", color = Color(0xFF75D8FF), fontWeight = FontWeight.SemiBold)
                     Row(
